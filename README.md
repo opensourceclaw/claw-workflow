@@ -49,3 +49,19 @@ validated by market + regulation, but incumbents are platforms; no one ships
 in-process audit primitives. Engineering start remains trigger-gated on a real
 second consumer (WorkClaw v0.2, or sciclaw/orgclaw); until then byte-ancestor
 drift locks against devclaw stay the only active maintenance.
+
+## Status
+
+**Planning — not implemented.** `src/` is scaffolded but empty; the repository
+holds the v0.1 plan, the v0.1.0→v0.3.0 architecture roadmap and the standalone
+open-source launch plan under `docs/roadmaps/`.
+
+**Delivery shape undecided.** The feasibility analysis above points at an
+embeddable agent-audit primitives library, not a service or a plugin — but that
+is a lean, not a decision. `package.json` and `openclaw.plugin.json` exist
+because `devclaw init` requires a package manifest and a config schema to run
+its build stage. `src/index.js` is an explicit placeholder whose `describe()`
+returns `status: "planning-not-implemented"`. Revisit the manifest once the
+architecture roadmap is settled.
+
+Engineering start remains trigger-gated on a real second consumer.

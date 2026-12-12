@@ -1,0 +1,21 @@
+{
+  "id": "claw-workflow",
+  "version": "0.0.0",
+  "kind": "engineering",
+  "name": "Claw Workflow",
+  "description": "Shared trusted-workflow kernel for the Claw family. Planning stage: documentation only, delivery shape not yet decided.",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "profile": {
+        "type": "string",
+        "description": "Placeholder profile selector. Present so devclaw init's build stage has a configSchema to validate; it has no behaviour yet."
+      }
+    }
+  },
+  "activation": {
+    "type": "path",
+    "entry": "dist/index.js"
+  },
+  "license": "UNLICENSED"
+}

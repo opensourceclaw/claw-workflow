@@ -1,2 +1,36 @@
+# OS / editor noise
 .DS_Store
-docs/.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Node
+node_modules/
+coverage/
+*.log
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# DevClaw runtime state
+.devclaw/pipeline-state.json
+.devclaw/audit/
+.devclaw/execution-logs/
+.devclaw/coverage-trace/
+.devclaw/l25-frequency.json
+.devclaw/l25-frequency.lock
+
+# Inbox: acceptance evidence is local-only by design.
+inbox/
+
+# Local overrides
+*.local
+.env
+
+# dist/ is tracked on purpose: openclaw.plugin.json declares dist/index.js as the
+# plugin entry and devclaw init's build stage checks for it.
+!dist/
+!dist/index.js
