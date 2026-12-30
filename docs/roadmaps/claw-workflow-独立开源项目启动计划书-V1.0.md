@@ -2,7 +2,7 @@
 
 ## Agentic Workflow Composition & Control · Claw Family & Decision Integration
 
-> **项目名称**：`claw-flow`  
+> **项目名称**：`claw-workflow`（2026-12 由 `claw-flow` 更名；本计划书 V1.0 正文成文于 2026-12-12，遗留的 `claw-flow` 字样按同义理解）  
 > **英文定位**：**Composable Agentic Workflow Framework for Autonomous Agents**  
 > **中文定位**：**面向自主 Agent 的可组合工作流定义与执行控制框架**  
 > **核心主张**：**Flow orchestrates. Decision recommends. Governance authorizes. Runtime executes. Evidence verifies.**  

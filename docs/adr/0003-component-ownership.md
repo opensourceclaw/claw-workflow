@@ -1,5 +1,7 @@
 # ADR-0003 — 组件职责与所有权矩阵（claw-flow × claw-* × 宿主）
 
+> **命名变更注（2026-12-30 补记）**：本 ADR 写 `claw-flow`，是 2026-10-26 时的项目名；2026-12 已更名为 **`claw-workflow`**。正文按原样保留，阅读时作同义理解。
+
 **Status**: PROPOSED（待 Peter 批）｜ **Date**: 2026-10-26 ｜ **Author**: Friday ｜ **依赖**: ADR-0001
 
 ## 决定

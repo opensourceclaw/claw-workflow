@@ -1,5 +1,7 @@
 # ADR-0001 — claw-flow 重定位：Agentic Workflow 组合与执行控制
 
+> **命名变更注（2026-12-30 补记）**：本 ADR 通篇写 `claw-flow`，是 2026-10-26 立项时的项目名。项目在 2026-12 更名为 **`claw-workflow`**，仓库与文件名随之。**正文按原样保留**（ADR 是历史决定的记录，改动会使其失真）；阅读时把 `claw-flow` 理解为今天的 `claw-workflow`。
+
 **Status**: PROPOSED（待 Peter 批）｜ **Date**: 2026-10-26 ｜ **Author**: Friday ｜ **事实附件**: `f0-verification-20261026.md`
 
 ## 背景
