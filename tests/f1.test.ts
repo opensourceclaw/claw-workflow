@@ -206,7 +206,7 @@ describe('K-1 义务保持', () => {
 // ─────────────────────────────────────────────────────────────
 
 describe('K-3 裁剪安全', () => {
-  it('裁掉承载义务的活动 → 必须拒绝且能归因', () => {
+  it('裁掉承载义务的活动 → K-2 报覆盖失败（K-3 不重复报）', () => {
     const spec = baseSpec(false);
     const profile: WorkflowProfile = {
       ...baseProfile(),
@@ -221,12 +221,21 @@ describe('K-3 裁剪安全', () => {
     };
     const result = validateAndCompile({ spec, profile });
     assert.equal(result.ok, false);
-    const k3 = result.violations.filter((v) => v.rule === 'K-3');
-    assert.ok(k3.length > 0, `期望 K-3，实际：${JSON.stringify(result.violations)}`);
+
+    // 分工：覆盖检查归 K-2，K-3 只判变换合法性。
+    // 所以这里必须由 K-2 报，且必须指出未覆盖的路径。
+    const k2 = result.violations.filter((v) => v.rule === 'K-2');
+    assert.ok(k2.length > 0, `期望 K-2，实际：${JSON.stringify(result.violations)}`);
     assert.ok(
-      k3.some((v) => v.code === 'TRIM_BREAKS_OBLIGATION' && v.activityId === 'ACCEPTANCE'),
-      '必须能归因到被裁的 ACCEPTANCE',
+      k2.some((v) => v.obligationId === 'OBL-ACCEPTANCE' && v.uncoveredPath !== undefined),
+      'K-2 必须指出具体未覆盖路径',
     );
+
+    // 关键：不得同时报 K-3 的同类问题（那是重复计数）
+    const k3SameIssue = result.violations.filter(
+      (v) => v.rule === 'K-3' && v.code === 'TRIM_BREAKS_OBLIGATION',
+    );
+    assert.equal(k3SameIssue.length, 0, 'K-3 不得重复报 K-2 已覆盖的问题');
   });
 
   it('裁掉不承载义务的活动 → 允许', () => {
@@ -560,6 +569,118 @@ describe('P0 K-2 路径完整性', () => {
     assert.ok(
       !codes.includes('NO_COMPLETION_PATH'),
       '截断不等于没有路径 —— 混同会掩盖真实原因',
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// 8. K-3 独立性：必须能发现 K-2 发现不了的非法变换
+//    （独立评审：K-3 不承担安全证明，但也不能只是 K-2 的回声）
+// ─────────────────────────────────────────────────────────────
+
+describe('K-3 独立职责', () => {
+  it('裁掉不承载义务的审批节点 → K-2 通过但 K-3 必须拒绝', () => {
+    // 构造：APPROVAL 不参与任何义务履行方案，但它是治理步骤。
+    // 若被裁且无法证明透明，K-2 不会察觉（义务仍然满足），
+    // 只有 K-3 的控制流/透明性检查能拦住。
+    const spec: WorkflowSpec = {
+      schemaVersion: '0.1.0',
+      id: 'governance-spec',
+      version: '1.0.0',
+      activities: [
+        { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
+        // APPROVAL 有 workspace_write 效果 → 不可证明透明
+        {
+          id: 'APPROVAL',
+          executor: 'llm_agent',
+          effectKind: 'workspace_write',
+          capabilities: caps({ canWriteFilesystem: true }),
+        },
+        { id: 'TEST', executor: 'deterministic', effectKind: 'pure_computation' },
+        {
+          id: 'RELEASE',
+          executor: 'llm_agent',
+          effectKind: 'external_side_effect',
+          capabilities: caps({ canDeploy: true }),
+          reconciliationConfig: {
+            requiresReconciliation: true,
+            reconciliationStrategyRef: 'r@1',
+            maxObservationWindow: 'PT10M',
+            escalationPolicyRef: 'e@1',
+          },
+        },
+      ],
+      transitions: [
+        { from: 'START', to: 'APPROVAL' },
+        { from: 'APPROVAL', to: 'TEST' },
+        { from: 'TEST', to: 'RELEASE' },
+      ],
+      entry: 'START',
+      exit: ['RELEASE'],
+      limits: { maxTransitions: 20 },
+      // 义务只引用 TEST，不引用 APPROVAL
+      obligations: [
+        {
+          id: 'OBL-TEST',
+          kind: 'minimum_acceptance',
+          source: 'spec',
+          basisRef: 'policy:test@1',
+          enforcementPoint: { kind: 'before_activity', activityId: 'RELEASE' },
+          anyOf: [
+            {
+              id: 'F-TEST',
+              allOfActivities: ['TEST'],
+              evidenceRequirements: [{ kind: 'artifact', validatorRef: 'v@1' }],
+              registrationRef: 'reg:1@1',
+            },
+          ],
+        },
+      ],
+    };
+
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      specRef: { id: 'governance-spec', version: '1.0.0' },
+      disposition: [
+        {
+          activityId: 'APPROVAL',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-approval@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+
+    const result = validateAndCompile({ spec, profile });
+    assert.equal(result.ok, false);
+
+    // 关键断言：必须是 K-3 拦下的，而不是 K-2
+    const k3 = result.violations.filter((v) => v.rule === 'K-3');
+    assert.ok(
+      k3.some((v) => v.code === 'UNSAFE_TRIM_UNTILIABLE' && v.activityId === 'APPROVAL'),
+      `K-3 必须独立拦下这个裁剪，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('REQUIRED 活动被裁 → K-3 报 REQUIRED_ACTIVITY_TRIMMED', () => {
+    const spec = baseSpec(false);
+    // 同一活动既声明 REQUIRED 又出现在裁剪里，自相矛盾
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        { activityId: 'TEST', kind: 'REQUIRED' },
+        {
+          activityId: 'TEST',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:x@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile });
+    assert.ok(
+      result.violations.some((v) => v.code === 'REQUIRED_ACTIVITY_TRIMMED'),
+      `期望 REQUIRED_ACTIVITY_TRIMMED，实际：${JSON.stringify(result.violations)}`,
     );
   });
 });

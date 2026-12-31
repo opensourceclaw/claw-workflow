@@ -1,115 +1,114 @@
 /**
  * K-3：Safe Profile Transformation（安全剖面变换）
  *
- * 语义（ChatGPT 裁定）：
- *   裁剪或改变某活动，只有在不破坏必需授权、验收、独立验证、
- *   证据及风险升级规则时才合法。无法证明等价或无法处理例外时 Fail Closed。
+ * 职责边界（独立评审的裁定）：
  *
- * 这取代了我原来的"任何携带义务的活动不得裁剪"—— 那条过严：
- * 若活动 A 被裁但其义务由等价活动 B 履行，我的旧规则会错误拒绝。
+ *   K-1 — 强制义务是否完整保留
+ *   K-2 — 编译后的所有合法完成路径是否覆盖所有适用义务，且满足执行前检查点
+ *   K-3 — **Profile 变换是否合法**：补充 REQUIRED、控制流及执行效果的约束，
+ *         并对违规做可追溯归因
  *
- * 实现要点：
- *   K3-a  被裁剪的活动不得是某条义务的唯一履行承载者
- *         （即：裁掉它之后，K-2 必须仍能覆盖所有路径）
- *   K3-b  REQUIRED 活动不得被裁（E11 的扩展：含 NOT_APPLICABLE）
- *   K3-c  无法判定的情况一律拒绝（fail closed）
+ * ⚠️ 关键：K-3 **不承担安全证明**。
+ *
+ * 我原来的实现让 K-3 用 "postTrimCoverageOk" 从 K-2 的结果派生违规 ——
+ * 那是错的，两个问题：
+ *   1. 同一个缺陷会被报两次（K-2 一次、K-3 一次），测试无法定位
+ *   2. 更严重：K-3 在"解释"K-2，而不是独立检查变换本身是否合法，
+ *      所以一个 K-2 通过但变换非法的情形（例如安全地裁掉了审批节点，
+ *      但该节点的治理语义并非义务所能表达）会被漏掉
+ *
+ * 现在的 K-3 只问三个问题，全部与 K-2 无关：
+ *   K3-a  被裁节点是否可安全缝合（由编译器的 transparency verdict 提供）
+ *   K3-b  REQUIRED 活动是否被裁
+ *   K3-c  裁剪是否引入了原始 spec 中不存在的边（控制流扩展）
  */
 
 import type { ValidationResult, Violation } from '../types/plan.ts';
 import type { WorkflowProfile } from '../types/profile.ts';
-import type { Obligation, WorkflowSpec } from '../types/spec.ts';
+import type {
+  CompiledTransition,
+  OmissionRecord,
+} from '../types/plan.ts';
+import type { TransitionSpec, WorkflowSpec } from '../types/spec.ts';
 
 export interface K3Input {
   spec: WorkflowSpec;
   profile: WorkflowProfile;
-  /** 编译后的计划里实际保留的活动 id */
+  /** 有效计划里实际保留的活动 id。 */
   keptActivityIds: Set<string>;
-  obligations: Obligation[];
-  /**
-   * 裁剪后的义务覆盖是否仍然成立（由 K-2 在裁剪后的图上计算）。
-   * K-3 用它判断"裁剪是否破坏了义务"。
-   */
-  postTrimCoverageOk: boolean;
-  /** 裁剪后 K-2 的具体违规，用于归因。 */
-  postTrimViolations: Array<{ obligationId?: string; code: string }>;
+  /** 编译器产出的转换集（含缝合产生的边）。 */
+  compiledTransitions: CompiledTransition[];
+  /** 裁剪记录。 */
+  omissions: OmissionRecord[];
+  /** 编译器报告的不可安全缝合节点。 */
+  stitchFailures: Array<{ activityId: string; reason: string }>;
+  /** profile 里声明为 REQUIRED 的活动 id。 */
+  declaredRequiredIds: Set<string>;
 }
 
 export function checkK3(input: K3Input): ValidationResult {
   const violations: Violation[] = [];
-  const { spec, profile, keptActivityIds } = input;
+  const { spec, compiledTransitions, omissions, stitchFailures } = input;
 
-  const disposition = new Map(
-    profile.disposition.map((d) => [d.activityId, d] as const),
-  );
+  // ── K3-a：不可安全缝合的裁剪 → 非法变换
+  for (const failure of stitchFailures) {
+    violations.push({
+      rule: 'K-3',
+      code: 'UNSAFE_TRIM_UNTILIABLE',
+      message:
+        `裁剪活动 ${failure.activityId} 无法安全缝合：${failure.reason}。` +
+        `该变换会改变控制流语义，Fail Closed。`,
+      activityId: failure.activityId,
+    });
+  }
 
-  // ── K3-b：REQUIRED 活动不得被裁（含 NOT_APPLICABLE —— E11 的漏洞）
-  for (const activity of spec.activities) {
-    const d = disposition.get(activity.id);
-    if (d === undefined) continue;
-
-    const trimmed = d.kind === 'NOT_APPLICABLE' || d.kind === 'OMITTED_BY_PROFILE';
-    if (!trimmed) continue;
-
-    // 若 spec 里显式声明该活动为 REQUIRED，则任何裁剪都不合法
-    // F1 的 REQUIRED 语义由 profile 的 disposition 声明；这里检查的是
-    // "profile 声称 REQUIRED 却又裁剪"的自相矛盾
-    const declaredRequired = profile.disposition.some(
-      (x) => x.activityId === activity.id && x.kind === 'REQUIRED',
-    );
-    if (declaredRequired) {
+  // ── K3-b：REQUIRED 活动不得被裁
+  for (const omission of omissions) {
+    if (input.declaredRequiredIds.has(omission.activityId)) {
       violations.push({
         rule: 'K-3',
         code: 'REQUIRED_ACTIVITY_TRIMMED',
-        message: `活动 ${activity.id} 被声明为 REQUIRED 却出现在裁剪记录中`,
-        activityId: activity.id,
+        message:
+          `活动 ${omission.activityId} 被声明为 REQUIRED 却被裁剪` +
+          `（${omission.disposition}）`,
+        activityId: omission.activityId,
       });
     }
   }
 
-  // ── K3-a：裁剪不得破坏义务覆盖
-  if (!input.postTrimCoverageOk) {
-    // 归因：哪条义务在裁剪后不再被覆盖
-    const broken = new Set<string>();
-    for (const v of input.postTrimViolations) {
-      if (v.obligationId !== undefined) broken.add(v.obligationId);
+  // ── K3-c：变换不得引入原始 spec 中不存在的边
+  //
+  // 这是"控制流扩展"检查。缝合合法时会新增边（p→s），但那条边必须
+  // 能被原始图解释为"绕过被裁节点的路径"。若一条新边既不在原图里，
+  // 也不是某个被裁节点的前驱→后继组合，那就是凭空生成的。
+  const originalEdges = new Set(
+    spec.transitions.map((t: TransitionSpec) => `${t.from}→${t.to}`),
+  );
+
+  // 允许的缝合边：对每个被裁节点，其存活前驱 → 存活后继
+  const allowedStitchEdges = new Set<string>();
+  for (const omission of omissions) {
+    const preds = spec.transitions
+      .filter((t) => t.to === omission.activityId && input.keptActivityIds.has(t.from))
+      .map((t) => t.from);
+    const succs = spec.transitions
+      .filter((t) => t.from === omission.activityId && input.keptActivityIds.has(t.to))
+      .map((t) => t.to);
+    for (const p of preds) {
+      for (const s of succs) allowedStitchEdges.add(`${p}→${s}`);
     }
+  }
 
-    // 判断"被裁的活动是否曾是该义务的承载者"
-    for (const omission of profile.disposition) {
-      if (omission.kind !== 'NOT_APPLICABLE' && omission.kind !== 'OMITTED_BY_PROFILE') {
-        continue;
-      }
-      if (keptActivityIds.has(omission.activityId)) continue;
-
-      for (const obligation of input.obligations) {
-        if (!broken.has(obligation.id)) continue;
-
-        const mentionsTrimmed = obligation.anyOf.some((alt) =>
-          alt.allOfActivities.includes(omission.activityId),
-        );
-        if (mentionsTrimmed) {
-          violations.push({
-            rule: 'K-3',
-            code: 'TRIM_BREAKS_OBLIGATION',
-            message:
-              `裁剪活动 ${omission.activityId} 破坏了义务 ${obligation.id} ` +
-              `（该活动是其履行方案的一部分，且裁剪后无等价替代）`,
-            activityId: omission.activityId,
-            obligationId: obligation.id,
-          });
-        }
-      }
-    }
-
-    // 若无法归因到具体裁剪，仍要报（fail closed）
-    if (violations.length === 0) {
-      violations.push({
-        rule: 'K-3',
-        code: 'TRIM_BREAKS_UNATTRIBUTED_COVERAGE',
-        message:
-          '裁剪后义务覆盖不成立，但无法归因到具体被裁活动 —— fail closed 拒绝',
-      });
-    }
+  for (const t of compiledTransitions) {
+    const key = `${t.from}→${t.to}`;
+    if (originalEdges.has(key)) continue;
+    if (allowedStitchEdges.has(key)) continue;
+    violations.push({
+      rule: 'K-3',
+      code: 'UNAUTHORIZED_CONTROL_FLOW_EDGE',
+      message:
+        `变换引入了原始 spec 中不存在、也无法由裁剪解释的边：${key}`,
+    });
   }
 
   return { ok: violations.length === 0, violations };
