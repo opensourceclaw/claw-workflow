@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Version](https://img.shields.io/badge/Version-0.1.0%20(F1)-blue.svg)](https://github.com/opensourceclaw/claw-workflow)
 [![Status](https://img.shields.io/badge/Status-F1%20Kernel%20MVP-orange.svg)](#milestones-and-progress)
-[![Tests](https://img.shields.io/badge/Tests-37%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/Tests-40%20passing-brightgreen.svg)](#testing)
 
 </div>
 
@@ -30,7 +30,7 @@ It is **not** a general-purpose workflow platform competing with LangGraph or Te
 | **Obligation Preservation** | K-1: every applicable obligation survives trimming; Profile may only add |
 | **Fulfillment Coverage** | K-2: **every allowed completion path** must have a verifiable way to discharge each obligation |
 | **Safe Transformation** | K-3: a trim is legal only if it breaks no authorization, acceptance, evidence or escalation rule; fail closed |
-| **Deterministic Hashing** | RFC 8785 (JCS) subset + SHA-256; audit fields excluded from the content hash |
+| **Deterministic Hashing** | Versioned internal canonicalization + SHA-256; audit fields excluded from the content hash |
 | **Recovery Classification** | Persistence port distinguishes PENDING / IN_FLIGHT / SUCCEEDED / UNKNOWN — never blind replay |
 | **Zero Runtime Dependencies** | Node 24 strips types natively; no `npm install` required to run tests |
 
@@ -207,11 +207,17 @@ Cutting an intermediate activity leaves its predecessors without an outgoing edg
 
 `contentHash` covers content only. `createdAt` and `compiledBy` are excluded, so two logically identical plans always produce the same fingerprint.
 
-Implemented as an RFC 8785 (JCS) subset. Declared deviations, asserted in tests rather than in prose:
+Implemented as a **versioned internal canonicalization** modelled on RFC 8785 (JCS),
+not as a claimed-complete JCS implementation. Declared deviations, asserted in tests
+rather than in prose:
 
 - No Unicode normalization (NFC/NFD not applied)
 - No BigInt / NaN / Infinity rejection — the caller must guarantee
 - Arrays keep their order; object keys are sorted
+- I-JSON conformance has not been verified against the standard's test vectors
+
+Until the standard's test vectors pass, this is named an internal canonicalization rather
+than an RFC 8785 implementation.
 
 ---
 
@@ -250,10 +256,12 @@ That is the difference between "the plan contains acceptance" and "every path pe
 import { recoverPlan } from './src/state/memory.ts';
 
 const actions = recoverPlan(await port.listPendingCommands(runId));
-// PENDING         → DISPATCH (re-authorise first)
-// IN_FLIGHT       → RECONCILE (timeout is not failure)
-// SUCCEEDED       → DO_NOT_REEXECUTE
-// UNKNOWN_OUTCOME → ESCALATE (never auto-retry)
+// PENDING          → DISPATCH_AFTER_AUTH (host PEP check before dispatch)
+// IN_FLIGHT        → RECONCILE (timeout is not failure)
+// SUCCEEDED        → DO_NOT_REEXECUTE
+// FAILED_CONFIRMED → EVALUATE_RETRY_POLICY (not retry by default)
+// UNKNOWN_OUTCOME  → RECONCILE (escalate only if verification fails)
+// ABANDONED        → BLOCK (disposition, not evidence of non-execution)
 ```
 
 ---
@@ -271,7 +279,7 @@ npx tsc --noEmit
 Current state:
 
 ```
-tests 37   suites 11   pass 37   fail 0
+tests 40   suites 12   pass 40   fail 0
 tsc --noEmit: 0 errors
 ```
 
@@ -291,6 +299,7 @@ Coverage by area:
 | Persistence port | 11 | CAS, atomicity, recovery classification |
 | P0 stitching semantics | 3 | A fan-out trim must be refused; a 1-in-1-out pure node may be stitched |
 | P0 path integrity | 3 | Empty path set and truncated enumeration must both refuse, with distinct codes |
+| K-3 independence | 2 | Catches a trim K-2 cannot see; refuses a REQUIRED trim |
 
 ---
 
@@ -314,13 +323,19 @@ npm test
 
 ### Writing Code Here
 
-Node 24 runs TypeScript by **stripping types only** — it does not transform syntax. Three consequences:
+**This project currently chooses** the subset of TypeScript that Node 24 can strip
+natively, to keep the runtime lightweight and testable without a build step. That is a
+choice for this repository, not a restriction on the Claw family. Three consequences
+within this repo:
 
 - No `enum` — use union types
 - No parameter properties (`constructor(readonly x: T)`) — declare fields explicitly
 - No decorators or namespaces
 
 Test files must be passed as a glob (`node --test "tests/*.test.ts"`); directory mode does not resolve `.ts`.
+
+If a future requirement needs decorators or enums, adding a build step is a normal
+change — the constraint follows from the current choice, not the other way around.
 
 ### Evidence Discipline
 

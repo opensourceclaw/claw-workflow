@@ -155,68 +155,84 @@ export class MemoryPersistencePort implements WorkflowPersistencePort {
 // ─────────────────────────────────────────────────────────────
 
 export type RecoveryAction =
-  | { kind: 'DISPATCH'; command: WorkflowCommand; requiresAuthorizationCheck: true }
+  | {
+      kind: 'DISPATCH_AFTER_AUTH';
+      command: WorkflowCommand;
+      /** 派发前必须在宿主工具边界重新校验主体/资源/工具/参数。 */
+      requiresHostPepCheck: true;
+    }
   | { kind: 'RECONCILE'; command: WorkflowCommand; reason: string }
-  | { kind: 'DO_NOT_REEXECUTE'; command: WorkflowCommand; reason: string }
-  | { kind: 'RETRY_PER_POLICY'; command: WorkflowCommand }
-  | { kind: 'ESCALATE'; command: WorkflowCommand; reason: string };
+  | {
+      kind: 'EVALUATE_RETRY_POLICY';
+      command: WorkflowCommand;
+      reason: string;
+      /** 重试前必须评估的项目，缺一项都不得重试。 */
+      requiredChecks: Array<'idempotency' | 'retryBudget' | 'backoff' | 'liveAuthorization'>;
+    }
+  | { kind: 'WAIT'; command: WorkflowCommand; reason: string }
+  | { kind: 'BLOCK'; command: WorkflowCommand; reason: string }
+  | { kind: 'ESCALATE'; command: WorkflowCommand; reason: string }
+  | { kind: 'DO_NOT_REEXECUTE'; command: WorkflowCommand; reason: string };
 
-/**
- * 恢复时对每条待命令决定下一步。
- *
- * 这是 ChatGPT 对我 GP-3 的纠正：我原来写"先重放全部待命令"，
- * 那会造成重复副作用。正确做法是按状态分类：
- *
- *   PENDING          → 派发前必须重新检查授权（时间可能已过）
- *   IN_FLIGHT        → 核对，不能凭超时认定失败
- *   SUCCEEDED        → 不重新执行
- *   FAILED_CONFIRMED → 按批准的重试政策
- *   UNKNOWN_OUTCOME  → 不自动重试，升级
- */
 export function recoverPlan(commands: WorkflowCommand[]): RecoveryAction[] {
   return commands.map((command): RecoveryAction => {
     switch (command.status) {
       case 'PENDING':
-        // 关键：即使状态是 PENDING，派发前也要重新授权。
-        // 授权可能已过期、权限可能已收紧、资源可能已变。
+        // 即使确定未派发，派发前也必须在宿主工具边界重新授权。
+        // 理由：授权可能已过期、权限可能已收紧、资源可能已变。
+        // 注意："PENDING" 只有在"先标记再执行"的协议下才可信；
+        // 若实现允许先调工具再标记，PENDING 不等于未执行。
         return {
-          kind: 'DISPATCH',
+          kind: 'DISPATCH_AFTER_AUTH',
           command,
-          requiresAuthorizationCheck: true,
+          requiresHostPepCheck: true,
         };
 
       case 'IN_FLIGHT':
+        // 已发出但结果未知 —— 必须核对，不得凭超时认定失败。
         return {
           kind: 'RECONCILE',
           command,
-          reason: '命令已发出但结果未知 —— 必须核对外部事实，不得凭超时认定失败',
+          reason: '命令已发出但结果未知，必须核对外部事实',
         };
 
       case 'SUCCEEDED':
         return {
           kind: 'DO_NOT_REEXECUTE',
           command,
-          reason: '已确认成功 —— 重新执行会造成重复副作用',
+          reason: '已确认成功，重新执行会造成重复副作用',
         };
 
       case 'FAILED_CONFIRMED':
+        // ⚠️ 评审纠正：确认失败不等于允许直接重试。
+        // 必须先评估幂等性、重试预算、退避策略与实时权限。
         return {
-          kind: 'RETRY_PER_POLICY',
+          kind: 'EVALUATE_RETRY_POLICY',
           command,
+          reason: '事实已确认失败 —— 是否再试取决于策略，不是默认重试',
+          requiredChecks: ['idempotency', 'retryBudget', 'backoff', 'liveAuthorization'],
         };
 
       case 'UNKNOWN_OUTCOME':
+        // ⚠️ 评审纠正：应优先核对，而不是直接升级。
+        // 只有核对无法确认、或策略超限时才升级。
         return {
-          kind: 'ESCALATE',
+          kind: 'RECONCILE',
           command,
-          reason: '结果未知 —— 禁止自动重试，必须升级责任人',
+          reason:
+            '结果未知 —— 若外部系统提供可靠查询能力应优先核对；' +
+            '无法确认或策略超限时再升级人工。禁止自动重试。',
         };
 
       case 'ABANDONED':
+        // ⚠️ 评审纠正：ABANDONED 是业务处置状态，不是外部操作事实。
+        // 不得从"放弃处理"推断"操作从未执行"。
         return {
-          kind: 'DO_NOT_REEXECUTE',
+          kind: 'BLOCK',
           command,
-          reason: '已行政放弃 —— 不再执行',
+          reason:
+            '已行政放弃 —— 这是处置状态而非操作事实，' +
+            '不能据此推断副作用未发生；需人工确认外部状态',
         };
     }
   });

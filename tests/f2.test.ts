@@ -111,11 +111,11 @@ describe('GP-1 原子写入', () => {
 });
 
 describe('GP-3 恢复分类', () => {
-  it('PENDING → 派发，且必须重新检查授权', async () => {
+  it('PENDING → 派发，且必须在宿主 PEP 重新校验', async () => {
     const [a] = recoverPlan([cmd({ status: 'PENDING' })]);
-    assert.equal(a?.kind, 'DISPATCH');
-    if (a?.kind === 'DISPATCH') {
-      assert.equal(a.requiresAuthorizationCheck, true);
+    assert.equal(a?.kind, 'DISPATCH_AFTER_AUTH');
+    if (a?.kind === 'DISPATCH_AFTER_AUTH') {
+      assert.equal(a.requiresHostPepCheck, true);
     }
   });
 
@@ -129,17 +129,31 @@ describe('GP-3 恢复分类', () => {
     assert.equal(a?.kind, 'DO_NOT_REEXECUTE');
   });
 
-  it('UNKNOWN_OUTCOME → 升级，禁止自动重试', async () => {
+  it('UNKNOWN_OUTCOME → 优先核对（不是直接升级）', async () => {
     const [a] = recoverPlan([cmd({ status: 'UNKNOWN_OUTCOME' })]);
-    assert.equal(a?.kind, 'ESCALATE');
-    // 明确断言：不是 DISPATCH，不是 RETRY
-    assert.notEqual(a?.kind, 'DISPATCH');
-    assert.notEqual(a?.kind, 'RETRY_PER_POLICY');
+    // 评审纠正：应优先 Reconciliation，无法确认才升级。
+    assert.equal(a?.kind, 'RECONCILE');
+    assert.notEqual(a?.kind, 'DISPATCH_AFTER_AUTH');
+    assert.notEqual(a?.kind, 'EVALUATE_RETRY_POLICY');
   });
 
-  it('FAILED_CONFIRMED → 按策略重试', async () => {
+  it('FAILED_CONFIRMED → 评估重试策略（不是直接重试）', async () => {
     const [a] = recoverPlan([cmd({ status: 'FAILED_CONFIRMED' })]);
-    assert.equal(a?.kind, 'RETRY_PER_POLICY');
+    assert.equal(a?.kind, 'EVALUATE_RETRY_POLICY');
+    if (a?.kind === 'EVALUATE_RETRY_POLICY') {
+      // 四项检查缺一不可
+      assert.deepEqual(
+        [...a.requiredChecks].sort(),
+        ['backoff', 'idempotency', 'liveAuthorization', 'retryBudget'],
+      );
+    }
+  });
+
+  it('ABANDONED → BLOCK，不得推断未执行', async () => {
+    const [a] = recoverPlan([cmd({ status: 'ABANDONED' })]);
+    // 评审纠正：ABANDONED 是处置状态，不是操作事实。
+    assert.equal(a?.kind, 'BLOCK');
+    assert.notEqual(a?.kind, 'DO_NOT_REEXECUTE');
   });
 
   it('混合状态：每条命令得到不同动作（证明不是无脑重放）', async () => {
@@ -148,11 +162,20 @@ describe('GP-3 恢复分类', () => {
       cmd({ commandId: 'b', status: 'IN_FLIGHT' }),
       cmd({ commandId: 'c', status: 'UNKNOWN_OUTCOME' }),
       cmd({ commandId: 'd', status: 'SUCCEEDED' }),
+      cmd({ commandId: 'e', status: 'FAILED_CONFIRMED' }),
+      cmd({ commandId: 'f', status: 'ABANDONED' }),
     ]);
     const kinds = actions.map((x) => x.kind);
-    assert.deepEqual(kinds, ['DISPATCH', 'RECONCILE', 'ESCALATE', 'DO_NOT_REEXECUTE']);
-    // 关键：4 条命令里只有 1 条会被派发
-    assert.equal(kinds.filter((k) => k === 'DISPATCH').length, 1);
+    assert.deepEqual(kinds, [
+      'DISPATCH_AFTER_AUTH',
+      'RECONCILE',
+      'RECONCILE',          // UNKNOWN 也走核对
+      'DO_NOT_REEXECUTE',
+      'EVALUATE_RETRY_POLICY',
+      'BLOCK',
+    ]);
+    // 关键：6 条命令里只有 1 条会被派发
+    assert.equal(kinds.filter((k) => k === 'DISPATCH_AFTER_AUTH').length, 1);
   });
 });
 
