@@ -8,6 +8,7 @@
 import {
   RevisionConflictError,
   RunNotFoundError,
+  type ActivityAttemptOutcome,
   type CommitResult,
   type CommitTransitionInput,
   type WorkflowCommand,
@@ -25,7 +26,7 @@ interface StoredRun {
   commands: WorkflowCommand[];
   events: WorkflowDomainEvent[];
   updatedAt: string;
-  attempts: Array<{ attemptId: string; outcome: Record<string, unknown> }>;
+  attempts: Array<{ attemptId: string; outcome: ActivityAttemptOutcome }>;
 }
 
 export interface MemoryPortOptions {
@@ -117,7 +118,7 @@ export class MemoryPersistencePort implements WorkflowPersistencePort {
   async recordAttemptResult(result: {
     runId: string;
     attemptId: string;
-    outcome: Record<string, unknown>;
+    outcome: ActivityAttemptOutcome;
   }): Promise<void> {
     const run = this.runs.get(result.runId);
     if (run === undefined) throw new RunNotFoundError(result.runId);
@@ -131,7 +132,7 @@ export class MemoryPersistencePort implements WorkflowPersistencePort {
   }
 
   /** 测试辅助：直接读 attempts。 */
-  attemptsOf(runId: string): Array<{ attemptId: string; outcome: Record<string, unknown> }> {
+  attemptsOf(runId: string): Array<{ attemptId: string; outcome: ActivityAttemptOutcome }> {
     return this.runs.get(runId)?.attempts ?? [];
   }
 

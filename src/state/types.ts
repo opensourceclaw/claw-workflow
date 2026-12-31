@@ -137,8 +137,48 @@ export interface WorkflowPersistencePort {
   recordAttemptResult(result: {
     runId: string;
     attemptId: string;
-    outcome: Record<string, unknown>;
+    outcome: ActivityAttemptOutcome;
   }): Promise<void>;
   /** F2 新增：从持久化层恢复一个 run 的完整快照（崩溃恢复用）。 */
   recover(runId: string): Promise<WorkflowRunSnapshot | undefined>;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 活动尝试结果（复验 D-5：「EvaluationHandoff 的 constituent 类型来源」）
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * 一次活动尝试的结局分类。
+ *
+ * ⚠️ 为什么要单独定义这个 union：
+ *
+ * 计划 §3.4 曾经写了一个 `toEvaluationResult(attempt)` 的 mapper，形如
+ * `attempt.outcome.kind === 'succeeded' ? 'pass' : …`。但代码里**从来没有**
+ * 这个类型 —— `recordAttemptResult` 的 `outcome` 是 `Record<string, unknown>`。
+ * 也就是说那份 mapper 是**对着不存在的类型写的伪代码**。
+ * 这正是 Friday D-5 说的「EvaluationHandoff 的 constituent 类型来源」缺失。
+ *
+ * 现在把输入端补齐：结局是 kernel 自有的事实分类，**不含任何 verdict 语义**
+ * （verdict 归 eva，见 §3.4 E-1/E-2）。
+ *
+ * `unknown_outcome` 是「没有信号」，不是「失败」——
+ * 它必须在映射时与 `failed` 区分开，否则一次超时会被当成一次负评。
+ */
+export type ActivityAttemptOutcome =
+  | { kind: 'succeeded'; detail?: Record<string, unknown> }
+  | { kind: 'failed'; detail?: Record<string, unknown>; reasonRef?: string }
+  | {
+      kind: 'unknown_outcome';
+      detail?: Record<string, unknown>;
+      /** 为什么无法判定（超时/连接中断/宿主未回执…）。 */
+      uncertaintyRef?: string;
+    };
+
+/** 内核视角的一次尝试记录（输入端；输出端类型归 eva，不自造）。 */
+export interface ActivityAttempt {
+  attemptId: string;
+  activityId: string;
+  outcome: ActivityAttemptOutcome;
+  /** 该尝试产生的证据引用（形状见 §3.5 EvidenceRef）。 */
+  evidenceRefs: readonly string[];
 }

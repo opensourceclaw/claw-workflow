@@ -14,6 +14,7 @@ import { describe, it } from 'node:test';
 
 import { canonicalize, hashContent } from '../src/compile/canonical.ts';
 import { composeObligations } from '../src/compile/compile.ts';
+import { InMemoryBypassRegistry } from '../src/compile/bypass.ts';
 import { enumeratePaths } from '../src/compile/paths.ts';
 import { validateAndCompile } from '../src/validate/index.ts';
 import type { ActivityCapabilities, Obligation, WorkflowSpec } from '../src/types/spec.ts';
@@ -32,6 +33,28 @@ function caps(over: Partial<ActivityCapabilities> = {}): ActivityCapabilities {
     canDeploy: false,
     ...over,
   };
+}
+
+/**
+ * 给一个活动发一张「已核验的透明 No-op」注册。
+ *
+ * 复验 P0-1 之后，没有注册的纯计算节点**一律不许缝合**。
+ * 需要「可缝合」的正例必须显式带上这个。
+ */
+function noOpRegistry(activityId: string, registrationRef = `noop:${activityId}@1`) {
+  const registry = new InMemoryBypassRegistry();
+  registry.register({
+    registrationRef,
+    activityId,
+    kind: 'transparent_noop',
+    consumedOutputRefs: [],
+    requiredStateEffects: [],
+    guardDependencies: [],
+    contractVersion: '1.0.0',
+    verifiedAt: '2026-12-31T00:00:00Z',
+    verifiedBy: 'fixture',
+  });
+  return { registry, registrationRef };
 }
 
 function acceptanceObligation(): Obligation {
@@ -206,7 +229,7 @@ describe('K-1 义务保持', () => {
 // ─────────────────────────────────────────────────────────────
 
 describe('K-3 裁剪安全', () => {
-  it('裁掉承载义务的活动 → K-2 报覆盖失败（K-3 不重复报）', () => {
+  it('裁掉承载义务的活动 → 拒绝，且 K-3 不得重复报 K-2 的覆盖问题', () => {
     const spec = baseSpec(false);
     const profile: WorkflowProfile = {
       ...baseProfile(),
@@ -222,25 +245,59 @@ describe('K-3 裁剪安全', () => {
     const result = validateAndCompile({ spec, profile });
     assert.equal(result.ok, false);
 
-    // 分工：覆盖检查归 K-2，K-3 只判变换合法性。
-    // 所以这里必须由 K-2 报，且必须指出未覆盖的路径。
-    const k2 = result.violations.filter((v) => v.rule === 'K-2');
-    assert.ok(k2.length > 0, `期望 K-2，实际：${JSON.stringify(result.violations)}`);
+    // 分工：K-3 只判变换合法性（是否可安全缝合），K-2 判覆盖。
+    // 复验 P0-1 之后，承载义务的节点连缝合都过不了 ——
+    // 所以这里必须由 K-3 的缝合失败拦下（而不是靠 K-2 事后发现）。
+    const k3Stitch = result.violations.filter(
+      (v) => v.rule === 'K-3' && v.activityId === 'ACCEPTANCE',
+    );
     assert.ok(
-      k2.some((v) => v.obligationId === 'OBL-ACCEPTANCE' && v.uncoveredPath !== undefined),
-      'K-2 必须指出具体未覆盖路径',
+      k3Stitch.length > 0,
+      `K-3 必须报出一项裁剪拒绝，实际：${JSON.stringify(result.violations)}`,
     );
 
-    // 关键：不得同时报 K-3 的同类问题（那是重复计数）
+    // 关键：不得同时报 K-3 的「TRIM_BREAKS_OBLIGATION」——
+    // 那是 K-2 的职责，重复计数会让测试与审计无法定位。
     const k3SameIssue = result.violations.filter(
       (v) => v.rule === 'K-3' && v.code === 'TRIM_BREAKS_OBLIGATION',
     );
     assert.equal(k3SameIssue.length, 0, 'K-3 不得重复报 K-2 已覆盖的问题');
   });
 
-  it('裁掉不承载义务的活动 → 允许', () => {
+  it('裁掉不承载义务的活动（有已核验 No-op 注册）→ 允许', () => {
     const spec = baseSpec(false);
+    const { registry, registrationRef } = noOpRegistry('LINT');
     // 加一个不参与任何义务的可选活动
+    spec.activities.push({
+      id: 'LINT',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef },
+    });
+    spec.transitions = [
+      { from: 'START', to: 'LINT' },
+      { from: 'LINT', to: 'IMPLEMENT' },
+      { from: 'IMPLEMENT', to: 'TEST' },
+      { from: 'TEST', to: 'ACCEPTANCE' },
+      { from: 'ACCEPTANCE', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'LINT',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:no-lint@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
+  });
+
+  it('裁掉不承载义务的活动但没有注册表 → 拒绝（Fail Closed）', () => {
+    const spec = baseSpec(false);
     spec.activities.push({
       id: 'LINT',
       executor: 'deterministic',
@@ -265,7 +322,11 @@ describe('K-3 裁剪安全', () => {
       ],
     };
     const result = validateAndCompile({ spec, profile });
-    assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'NO_BYPASS_REGISTRY'),
+      `期望 NO_BYPASS_REGISTRY，实际：${JSON.stringify(result.violations)}`,
+    );
   });
 });
 
@@ -436,13 +497,15 @@ describe('P0 缝合语义保持', () => {
     );
   });
 
-  it('裁掉单入单出的纯计算节点 → 允许（可证明透明）', () => {
+  it('裁掉单入单出的纯计算节点（有已核验 No-op 注册）→ 允许', () => {
     const spec = baseSpec(false);
+    const { registry, registrationRef } = noOpRegistry('LINT');
     // 在 START 和 IMPLEMENT 之间插入 LINT（1 入 1 出，纯计算）
     spec.activities.push({
       id: 'LINT',
       executor: 'deterministic',
       effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef },
     });
     spec.transitions = [
       { from: 'START', to: 'LINT' },
@@ -462,7 +525,7 @@ describe('P0 缝合语义保持', () => {
         },
       ],
     };
-    const result = validateAndCompile({ spec, profile });
+    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   });
 
@@ -506,6 +569,242 @@ describe('P0 缝合语义保持', () => {
         (v) => v.rule === 'K-3' && v.code === 'UNSAFE_TRIM_UNTILIABLE',
       ),
       `期望拒绝，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  // ── 复验 P0-1 要求的两条反向 Fixture ──────────────────────
+
+  it('反例 A：纯计算产生下游必需输出 → 必须拒绝（PRODUCES_REQUIRED_OUTPUT）', () => {
+    // START → COMPUTE_RISK_SCORE → CHECK_RISK_SCORE → RELEASE
+    // COMPUTE_RISK_SCORE 单入单出、纯计算、不承载义务，
+    // 但它产出 riskScore，下游 CHECK 依赖它。
+    // 旧判据会全部通过 → 去掉它会让 CHECK 失去输入。
+    const spec = baseSpec(false);
+    spec.activities.push(
+      {
+        id: 'COMPUTE_RISK_SCORE',
+        executor: 'deterministic',
+        effectKind: 'pure_computation',
+        outputs: ['riskScore'],
+      },
+      { id: 'CHECK_RISK_SCORE', executor: 'deterministic', effectKind: 'pure_computation' },
+    );
+    spec.transitions = [
+      { from: 'START', to: 'COMPUTE_RISK_SCORE' },
+      { from: 'COMPUTE_RISK_SCORE', to: 'CHECK_RISK_SCORE' },
+      { from: 'CHECK_RISK_SCORE', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'COMPUTE_RISK_SCORE',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-risk@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile });
+    assert.equal(result.ok, false, '有声明的输出时不得缝合');
+    assert.ok(
+      result.violations.some((v) => v.code === 'PRODUCES_REQUIRED_OUTPUT'),
+      `期望 PRODUCES_REQUIRED_OUTPUT，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('反例 B：1 入 1 出但出边带 Guard → 必须拒绝（GUARDED_EDGE_FLATTENING）', () => {
+    // START → CHECK_APPROVAL_STATUS --[approved]--> RELEASE
+    // 该节点单入单出、纯计算，但出边带条件；
+    // 缝合成无条件边就丢了治理语义。
+    const spec = baseSpec(false);
+    spec.activities.push({
+      id: 'CHECK_APPROVAL_STATUS',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+    });
+    spec.transitions = [
+      { from: 'START', to: 'CHECK_APPROVAL_STATUS' },
+      {
+        from: 'CHECK_APPROVAL_STATUS',
+        to: 'RELEASE',
+        guardRef: { id: 'approval-status-approved', version: '1.0.0', phase: 'runtime' },
+      },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'CHECK_APPROVAL_STATUS',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-check@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile });
+    assert.equal(result.ok, false, '带 Guard 的边不得被压成无条件边');
+    assert.ok(
+      result.violations.some((v) => v.code === 'GUARDED_EDGE_FLATTENING'),
+      `期望 GUARDED_EDGE_FLATTENING，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('反例 A 的隐蔽版：没声明 outputs 也没注册 → 仍然拒绝（BYPASS_UNVERIFIED）', () => {
+    // 这是复验最狠的一点：作者省略 outputs 时必须 Fail Closed，
+    // 不能因为「类型上看不出来」就放行。
+    const spec = baseSpec(false);
+    spec.activities.push({
+      id: 'COMPUTE_RISK_SCORE',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      // 刻意不声明 outputs —— 验证不能只依赖声明
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:ghost@1' },
+    });
+    spec.transitions = [
+      { from: 'START', to: 'COMPUTE_RISK_SCORE' },
+      { from: 'COMPUTE_RISK_SCORE', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'COMPUTE_RISK_SCORE',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-risk@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    // 注册表存在但解析不到该引用
+    const emptyRegistry = new InMemoryBypassRegistry();
+    const result = validateAndCompile({
+      spec,
+      profile,
+      bypassRegistry: emptyRegistry,
+    });
+    assert.equal(result.ok, false, '解析不到注册就不得缝合');
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_UNVERIFIED'),
+      `期望 BYPASS_UNVERIFIED，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('注册记录自述非 No-op → 必须拒绝（BYPASS_NOT_NOOP）', () => {
+    // 注册表被绕过/填错时的第二道防线：编译期复核三张表。
+    const spec = baseSpec(false);
+    spec.activities.push({
+      id: 'LINT',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:lint@1' },
+    });
+    spec.transitions = [
+      { from: 'START', to: 'LINT' },
+      { from: 'LINT', to: 'IMPLEMENT' },
+      { from: 'IMPLEMENT', to: 'TEST' },
+      { from: 'TEST', to: 'ACCEPTANCE' },
+      { from: 'ACCEPTANCE', to: 'RELEASE' },
+    ];
+    const registry = new InMemoryBypassRegistry();
+    registry.register({
+      registrationRef: 'noop:lint@1',
+      activityId: 'LINT',
+      kind: 'transparent_noop',
+      // 号称是 No-op，但承认自己消费了下游输出 → 自相矛盾
+      consumedOutputRefs: ['lintReport'],
+      requiredStateEffects: [],
+      guardDependencies: [],
+      contractVersion: '1.0.0',
+      verifiedAt: '2026-12-31T00:00:00Z',
+      verifiedBy: 'fixture',
+    });
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'LINT',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:no-lint@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_NOT_NOOP'),
+      `期望 BYPASS_NOT_NOOP，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('相邻双裁 → 拒绝多阶缝合（UNSUPPORTED_MULTI_STEP_REWRITE）', () => {
+    // A → B → C → D，同时裁 B 和 C：分别可缝不代表组合可缝。
+    const spec = baseSpec(false);
+    const registry = new InMemoryBypassRegistry();
+    registry.register({
+      registrationRef: 'noop:B@1',
+      activityId: 'B',
+      kind: 'transparent_noop',
+      consumedOutputRefs: [],
+      requiredStateEffects: [],
+      guardDependencies: [],
+      contractVersion: '1.0.0',
+      verifiedAt: '2026-12-31T00:00:00Z',
+      verifiedBy: 'fixture',
+    });
+    registry.register({
+      registrationRef: 'noop:C@1',
+      activityId: 'C',
+      kind: 'transparent_noop',
+      consumedOutputRefs: [],
+      requiredStateEffects: [],
+      guardDependencies: [],
+      contractVersion: '1.0.0',
+      verifiedAt: '2026-12-31T00:00:00Z',
+      verifiedBy: 'fixture',
+    });
+    spec.activities.push(
+      {
+        id: 'B',
+        executor: 'deterministic',
+        effectKind: 'pure_computation',
+        bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:B@1' },
+      },
+      {
+        id: 'C',
+        executor: 'deterministic',
+        effectKind: 'pure_computation',
+        bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:C@1' },
+      },
+    );
+    spec.transitions = [
+      { from: 'START', to: 'B' },
+      { from: 'B', to: 'C' },
+      { from: 'C', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'B',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-b@1',
+          approvedBy: 'peter',
+        },
+        {
+          activityId: 'C',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-c@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'UNSUPPORTED_MULTI_STEP_REWRITE'),
+      `期望 UNSUPPORTED_MULTI_STEP_REWRITE，实际：${JSON.stringify(result.violations)}`,
     );
   });
 });

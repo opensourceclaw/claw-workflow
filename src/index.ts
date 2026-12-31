@@ -21,6 +21,7 @@ export const DELIVERY_SHAPE = 'undecided';
 export type {
   ActivityCapabilities,
   ActivitySpec,
+  BypassContract,
   EffectKind,
   EnforcementPoint,
   EvidenceKind,
@@ -33,6 +34,7 @@ export type {
   PredicateRef,
   ReconciliationConfig,
   TransitionSpec,
+  VerifiedNoOpRegistration,
   WorkflowLimits,
   WorkflowSpec,
 } from './types/spec.ts';
@@ -57,8 +59,31 @@ export type {
 
 // ── 编译器 ───────────────────────────────────────────────────
 export { compile, composeObligations, COMPILER_VERSION } from './compile/compile.ts';
-export type { CompileInput, CompileResult, StitchFailure, StitchVerdict } from './compile/compile.ts';
+export type {
+  CompileInput,
+  CompileResult,
+  StitchFailure,
+  StitchFailureCode,
+  StitchOptions,
+  StitchVerdict,
+  TransitionRewriteEvidence,
+} from './compile/compile.ts';
 export { canStitchTransparently } from './compile/compile.ts';
+
+// 透明 No-op 注册表（复验 P0-1 的信任锚）
+export {
+  InMemoryBypassRegistry,
+  declaresOutputs,
+  findGuardedIncidentEdge,
+  verifyBypass,
+} from './compile/bypass.ts';
+export type {
+  BypassAcceptance,
+  BypassRejection,
+  BypassRejectionCode,
+  BypassRegistry,
+  BypassVerdict,
+} from './compile/bypass.ts';
 
 export { enumeratePaths, enumeratePathsDetailed, reachableActivities } from './compile/paths.ts';
 export type { PathEnumeration } from './compile/paths.ts';
@@ -81,6 +106,8 @@ export { MemoryPersistencePort, recoverPlan } from './state/memory.ts';
 export type { MemoryPortOptions, RecoveryAction } from './state/memory.ts';
 
 export type {
+  ActivityAttempt,
+  ActivityAttemptOutcome,
   CommandStatus,
   CommitResult,
   CommitTransitionInput,

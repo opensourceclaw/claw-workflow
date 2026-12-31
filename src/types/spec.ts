@@ -39,6 +39,58 @@ export interface ActivitySpec {
    * 静态可校验的部分；运行时的 reconciliationInstance 不在此。
    */
   reconciliationConfig?: ReconciliationConfig;
+  /**
+   * 该活动产出的、下游可引用的输出名（复验 P0-1 反例 A 的类型载体）。
+   *
+   * 只要声明了任何输出，该活动就**不可能**被证明为语义透明 ——
+   * 删掉它会让下游失去输入。所以有 outputs 的活动一律不可自动缝合。
+   *
+   * ⚠️ 注意：反向不成立。「没声明 outputs」**不等于**「没有输出」。
+   * 所以省缺 outputs 只是必要条件的必要条件，不是允许缝合的充分条件，
+   * 真正的信任锚是 `bypassContract` 的注册表验证（见下）。
+   */
+  outputs?: string[];
+  /**
+   * 透明 No-op 验证契约（复验 P0-1 的最小修复）。
+   *
+   * 关键设计：**这些不是作者声明即可信的自我认证**。
+   * 契约只携带一个 `registrationRef`，编译期必须用注入的
+   * `BypassRegistry` 把它解析成一条已核验的注册记录，
+   * 并重新检查该记录里的三张空表（消费输出/状态效果/Guard 依赖）。
+   * 解析不到 → Fail Closed，不允许缝合。
+   */
+  bypassContract?: BypassContract;
+}
+
+/**
+ * 透明 No-op 的声明（不含任何「空数组即透明」的可伪造断言）。
+ * 空表事实由注册表持有并在编译期复核。
+ */
+export interface BypassContract {
+  kind: 'transparent_noop';
+  /** 必须能被 BypassRegistry 解析为一条已核验注册记录。 */
+  registrationRef: string;
+}
+
+/**
+ * 注册表里的一条已核验 No-op 记录。
+ *
+ * 三张表必须为空，且编译期会再查一遍 —— 不信任注册表的自报。
+ */
+export interface VerifiedNoOpRegistration {
+  registrationRef: string;
+  /** 必须与被裁活动 id 一致（防止把 A 的注册借给 B 用）。 */
+  activityId: string;
+  kind: 'transparent_noop';
+  /** 该活动读了下游哪些输出 —— 必须为空。 */
+  consumedOutputRefs: readonly string[];
+  /** 该活动产生了哪些状态效果 —— 必须为空。 */
+  requiredStateEffects: readonly string[];
+  /** 该活动的判定被哪些 Guard 依赖 —— 必须为空。 */
+  guardDependencies: readonly string[];
+  contractVersion: string;
+  verifiedAt: string;
+  verifiedBy: string;
 }
 
 export interface ReconciliationConfig {
@@ -51,6 +103,17 @@ export interface ReconciliationConfig {
 export interface TransitionSpec {
   from: string;
   to: string;
+  /**
+   * 条件边的判定谓词（复验 P0-1 反例 B 的类型载体）。
+   *
+   * 缺省 = 无条件边。
+   *
+   * 原实现没有这个字段，于是「1:1 节点但出边带条件」这种结构
+   * **在类型系统里根本表达不出来**，也就无从校验 —— 这正是 P0-1 的根因之一。
+   * 带 Guard 的入边或出边一旦被缝合，条件语义会丢失（变成无条件边），
+   * 所以只要任一端带 Guard，该活动一律不可自动缝合。
+   */
+  guardRef?: PredicateRef;
 }
 
 export interface WorkflowLimits {

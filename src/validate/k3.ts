@@ -41,7 +41,7 @@ export interface K3Input {
   /** 裁剪记录。 */
   omissions: OmissionRecord[];
   /** 编译器报告的不可安全缝合节点。 */
-  stitchFailures: Array<{ activityId: string; reason: string }>;
+  stitchFailures: Array<{ activityId: string; reason: string; code?: string }>;
   /** profile 里声明为 REQUIRED 的活动 id。 */
   declaredRequiredIds: Set<string>;
 }
@@ -51,10 +51,13 @@ export function checkK3(input: K3Input): ValidationResult {
   const { spec, compiledTransitions, omissions, stitchFailures } = input;
 
   // ── K3-a：不可安全缝合的裁剪 → 非法变换
+  //
+  // 复验 Q1/Q2 要求把失败模式分成不同错误码：一条 UNTILIABLE 糊住
+  // "扇出"「有输出」「带 Guard」「多阶」会让测试与审计无法定位。
   for (const failure of stitchFailures) {
     violations.push({
       rule: 'K-3',
-      code: 'UNSAFE_TRIM_UNTILIABLE',
+      code: failure.code ?? 'UNSAFE_TRIM_UNTILIABLE',
       message:
         `裁剪活动 ${failure.activityId} 无法安全缝合：${failure.reason}。` +
         `该变换会改变控制流语义，Fail Closed。`,

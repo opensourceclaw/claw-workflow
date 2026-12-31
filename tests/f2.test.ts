@@ -199,3 +199,63 @@ describe('listPendingCommands 只返回需关注的命令', () => {
     assert.deepEqual(pending.map((c) => c.commandId).sort(), ['f', 'p', 'u']);
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// 尝试结果类型（复验 D-5：EvaluationHandoff 的 constituent 类型来源）
+//   输入端必须由 kernel 定义，且 unknown_outcome ≠ failed。
+// ─────────────────────────────────────────────────────────────
+
+describe('ActivityAttemptOutcome 类型契约', () => {
+  it('三种结局都能被记录，且原样保留（不丢信息）', async () => {
+    const port = await newPort();
+    await port.commitTransition({
+      runId: 'r1',
+      expectedRevision: 0,
+      nextState: 'RUNNING',
+      events: [],
+      pendingCommands: [],
+    });
+
+    await port.recordAttemptResult({
+      runId: 'r1',
+      attemptId: 'a1',
+      outcome: { kind: 'succeeded', detail: { value: 1 } },
+    });
+    await port.recordAttemptResult({
+      runId: 'r1',
+      attemptId: 'a2',
+      outcome: { kind: 'failed', reasonRef: 'reason:timeout@1' },
+    });
+    await port.recordAttemptResult({
+      runId: 'r1',
+      attemptId: 'a3',
+      outcome: { kind: 'unknown_outcome', uncertaintyRef: 'unc:no-receipt@1' },
+    });
+
+    const attempts = port.attemptsOf('r1');
+    assert.equal(attempts.length, 3);
+    assert.equal(attempts[0]?.outcome.kind, 'succeeded');
+    assert.equal(attempts[1]?.outcome.kind, 'failed');
+    assert.equal(attempts[2]?.outcome.kind, 'unknown_outcome');
+  });
+
+  it('unknown_outcome 与 failed 是可区分的两种 kind（不得混同）', async () => {
+    const port = await newPort();
+    await port.commitTransition({
+      runId: 'r1',
+      expectedRevision: 0,
+      nextState: 'RUNNING',
+      events: [],
+      pendingCommands: [],
+    });
+    await port.recordAttemptResult({
+      runId: 'r1',
+      attemptId: 'a1',
+      outcome: { kind: 'unknown_outcome', uncertaintyRef: 'unc:x@1' },
+    });
+    const [first] = port.attemptsOf('r1');
+    assert.notEqual(first?.outcome.kind, 'failed');
+    // 「没有信号」不等于「负结果」——这是 eva 契约 partial/neutral 区分的同一原则
+    assert.equal(first?.outcome.kind, 'unknown_outcome');
+  });
+});
