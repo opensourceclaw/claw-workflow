@@ -129,9 +129,27 @@
 | Karen | `inbox/inbox-results/receipt-karen-claw-workflow-v100-testability-20261231.md` | ⏳ 待触发 |
 | Edith | `inbox/inbox-results/receipt-edith-claw-workflow-v100-release-20261231.md` | ⏳ 待触发 |
 | Vision | `inbox/inbox-design-review/receipt-vision-claw-workflow-v100-coherence-20261231.md` | ⏳ 待触发 |
-| ChatGPT | Peter 提供（贴回聊天） | ⏳ 待 Peter |
+| ChatGPT | `docs/analysis/claw-workflow-v1.0.0-GA-final-joint-review-external-opinion-2026-12-31.md` | ✅ **已交（先做探针）** |
 
 **⇒ 缺任何一份，不进入 Step 2。**
+
+### Step 1.5：已收三方的一句话结论
+
+| 方 | Verdict | 一句话 |
+|---|---|---|
+| **Jarvis** | ACCEPT WITH CONDITIONS | 制品够开工；但 G0-C（价值）排在第三是顺序错误，建议先做 3–5 天探针 |
+| **Edith** | ACCEPT WITH CONDITIONS | 发布侧可接纳；但 G0-A 出口缺「冻结物定义」；发现**4 处文档自相矛盾**（已修）+ G-01~G-14 缺口清单 |
+| **ChatGPT** | **先做探针（G0-0）** | 批准 G0-0；**G0-A/B 完整工程 defer**；**公共 API Freeze defer**；**v1.0.0-GA 不批准** |
+
+**三方共同点（重要）**：**都认为应该先验证价值，再投入完整工程。** 没有人说「直接做 G0-A」。
+
+**ChatGPT 对我三处判断的纠正**（都是对的）：
+
+| # | 我说的 | 实际 |
+|---|---|---|
+| 1 | 42.2% 是「最薄弱的一环」 | **35.9% 更低**；且我们不做 Resource Monitoring，**不应宣称补可观测性缺口** |
+| 2 | G0-0 探针是为了检验「手写 spec 是否比 LangGraph 清楚」 | **这个理由不够**——编译器的价值在「阻止非法裁剪、保持义务、生成确定性计划」，不在 DSL 简洁性 |
+| 3 | G0-A 出口 = 36 条规则可编译 | **不应以实现全部 36 条规则作为 G0 前置条件** |
 
 ### Step 2：分类归档
 
