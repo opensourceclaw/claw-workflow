@@ -84,6 +84,22 @@ export function validateAndCompile(input: CompileInput): ValidateAndCompileResul
   const k2 = checkK2(trimmed, compiled.plan.content.obligations.composite);
   violations.push(...k2.violations);
 
+  // ── 4.5 缝合失败 = 不可安全裁剪 → 直接 K-3 违规
+  //
+  // ChatGPT P0：不能缝合的节点如果只是"没缝"，图会断，
+  // 但它也可能侥幸仍然连通（比如被裁节点只在环上），
+  // 那就成了静默通过。所以必须显式报违规。
+  for (const failure of compiled.stitchFailures) {
+    violations.push({
+      rule: 'K-3',
+      code: 'UNSAFE_TRIM_UNTILIABLE',
+      message:
+        `裁剪活动 ${failure.activityId} 无法安全缝合：${failure.reason}。` +
+        `该裁剪会改变控制流语义，Fail Closed。`,
+      activityId: failure.activityId,
+    });
+  }
+
   // ── 5. K-3（用 K-2 的结果归因裁剪是否破坏义务）
   const keptIds = new Set(
     compiled.plan.content.activities.map((a) => a.activityId),

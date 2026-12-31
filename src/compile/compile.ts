@@ -41,6 +41,11 @@ export interface CompileResult {
   plan: EffectiveWorkflowPlan;
   /** 编译期发现的问题（裁剪合法性在 K-3 里判）。 */
   warnings: string[];
+  /**
+   * 无法安全缝合的被裁节点。
+   * 这些裁剪没有产生任何替代边，必须由 K-3 报违规 —— 否则会静默通过。
+   */
+  stitchFailures: StitchFailure[];
 }
 
 /**
@@ -137,12 +142,17 @@ export function compile(input: CompileInput): CompileResult {
     });
   }
 
-  // ── 4. 编译转换：裁剪必须"缝合"图，不能只是删除边
+  // ── 4. 编译转换：裁剪必须"缝合"图，但只有语义透明的节点才可以缝
   //
-  // F1 第一次实现时我直接删掉涉及被裁节点的边，结果图会断掉：
-  //   START → A → RELEASE，裁掉 A 后变成 START（无出边）+ RELEASE（不可达）
-  // 正确做法：把被裁节点的前驱与后继直接连起来（bypass 缝合）。
-  const compiledTransitions = stitchTransitions(spec, keptSet);
+  // F1 第一版我无条件缝合，被评审指出 P0：那会凭空造出未授权路径。
+  // 现在只有通过 canStitchTransparently 的节点才缝，其余 Fail Closed。
+  const stitchFailures: StitchFailure[] = [];
+  const compiledTransitions = stitchTransitions(
+    spec,
+    keptSet,
+    profile.additionalObligations,
+    stitchFailures,
+  );
 
   // ── 5. 组装 content
   const content: EffectivePlanContent = {
@@ -169,7 +179,7 @@ export function compile(input: CompileInput): CompileResult {
     compiledBy: input.compiledBy ?? 'claw-workflow',
   };
 
-  return { plan, warnings };
+  return { plan, warnings, stitchFailures };
 }
 
 /**
@@ -183,23 +193,130 @@ export function compile(input: CompileInput): CompileResult {
  * 若 t 是入口，则其存活后继成为新入口（由调用方决定，F1 不做）。
  * 若 t 是出口且不可绕过，调用方应通过 K-3 拒绝这种裁剪。
  */
+/**
+ * 语义透明性判定 —— 决定一个被裁节点能否被自动"缝掉"。
+ *
+ * ⚠️ 这是 ChatGPT v2 评审指出的 P0。我原来的 stitchTransitions 无条件把
+ * 每个存活前驱连到每个存活后继，那会造出未经授权的路径：
+ *
+ *   CHECK → X
+ *            ├─ [approved] → DEPLOY
+ *            └─ [denied]   → STOP
+ *
+ * 删掉 X 后自动连成 CHECK → DEPLOY，就凭空多了一条部署路径。
+ * 复制边标签也没有用——原来在 X 处产生的谓词结果已经不存在了。
+ *
+ * ⇒ 只有能被证明为"语义透明"的活动才允许自动缝合。五条判据（ChatGPT 给的）：
+ *   1. 单前驱、单后继
+ *   2. 无外部副作用
+ *   3. 不产生下游必需的数据/状态/谓词结果
+ *   4. 不承担治理/审批/验证/证据步骤
+ *   5. 不承载任何强制义务
+ *
+ * 不满足任一条 → 不允许缝合 → Fail Closed（报 K-3 违规）。
+ */
+export interface StitchVerdict {
+  ok: boolean;
+  reason: string;
+}
+
+export function canStitchTransparently(
+  activityId: string,
+  spec: WorkflowSpec,
+  obligations: { anyOf: Array<{ allOfActivities: string[] }> }[],
+): StitchVerdict {
+  const activity = spec.activities.find((a) => a.id === activityId);
+  if (activity === undefined) {
+    return { ok: false, reason: 'activity not found' };
+  }
+
+  const preds = spec.transitions.filter((t) => t.to === activityId);
+  const succs = spec.transitions.filter((t) => t.from === activityId);
+
+  // 判据 1：单前驱、单后继
+  if (preds.length !== 1 || succs.length !== 1) {
+    return {
+      ok: false,
+      reason:
+        `fan-in/fan-out is not 1:1 (preds=${preds.length}, succs=${succs.length}) — ` +
+        `stitching would flatten a branch`,
+    };
+  }
+
+  // 判据 2：无外部副作用
+  if (activity.effectKind === 'external_side_effect') {
+    return { ok: false, reason: 'activity has external side effects' };
+  }
+
+  // 判据 4（部分）：不承担审批/证据类义务
+  // 判据 5：不承载任何强制义务
+  for (const obligation of obligations) {
+    for (const alt of obligation.anyOf) {
+      if (alt.allOfActivities.includes(activityId)) {
+        return {
+          ok: false,
+          reason: 'activity is part of an obligation fulfilment path',
+        };
+      }
+    }
+  }
+
+  // 判据 3：不产生下游必需的数据/状态/谓词结果。
+  // F1 无法静态判定"下游是否依赖它的输出"，所以保守处理：
+  // 只有显式标注为纯计算且不携带核对配置的活动才允许。
+  if (activity.reconciliationConfig !== undefined) {
+    return { ok: false, reason: 'activity has reconciliation config' };
+  }
+
+  // 判据 4：不承担治理步骤。F1 以 effectKind 为代理：
+  // workspace_write 也可能改变治理相关状态，保守起见只放行 pure_computation。
+  if (activity.effectKind !== 'pure_computation') {
+    return {
+      ok: false,
+      reason: `effectKind '${activity.effectKind}' is not provably governance-neutral`,
+    };
+  }
+
+  return { ok: true, reason: 'semantically transparent' };
+}
+
+export interface StitchFailure {
+  activityId: string;
+  reason: string;
+}
+
+/**
+ * 裁剪后重建转换集。
+ *
+ * ⚠️ 与最初的实现不同：不是无条件缝合。
+ * 对每个被裁节点，先判语义透明性；不透明则**不缝**，并把失败上报。
+ * 上报后由 K-3 报违规，最终 Fail Closed。
+ */
 function stitchTransitions(
   spec: WorkflowSpec,
   kept: Set<string>,
+  obligations: Obligation[],
+  failures: StitchFailure[],
 ): CompiledTransition[] {
   const out = new Set<string>();
   const add = (from: string, to: string): void => {
     if (from !== to) out.add(`${from}\u0000${to}`);
   };
 
-  // 先保留原本两端都存活的边
+  // 原本两端都存活的边直接保留
   for (const t of spec.transitions) {
     if (kept.has(t.from) && kept.has(t.to)) add(t.from, t.to);
   }
 
-  // 对每个被裁节点缝合
+  // 对被裁节点：先判透明性，再决定是否缝合
   for (const activity of spec.activities) {
     if (kept.has(activity.id)) continue;
+
+    const verdict = canStitchTransparently(activity.id, spec, obligations);
+    if (!verdict.ok) {
+      failures.push({ activityId: activity.id, reason: verdict.reason });
+      continue; // ← 不缝合，留给 K-3 报错
+    }
 
     const preds = spec.transitions
       .filter((t) => t.to === activity.id && kept.has(t.from))

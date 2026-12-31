@@ -19,7 +19,7 @@
  *   必须转为运行时强制，且不得视为"已满足"（fail closed）。
  */
 
-import { enumeratePaths } from '../compile/paths.ts';
+import { enumeratePathsDetailed } from '../compile/paths.ts';
 import type { ValidationResult, Violation } from '../types/plan.ts';
 import type {
   EnforcementPoint,
@@ -109,9 +109,27 @@ export function checkK2(
   obligations: Obligation[],
 ): ValidationResult {
   const violations: Violation[] = [];
-  const paths = enumeratePaths(spec);
+  const enumeration = enumeratePathsDetailed(spec);
+  const paths = enumeration.paths;
+
+  // ⚠️ ChatGPT P0：路径枚举完整性是 K-2 正确性的前提。
+  //
+  // 若枚举因深度上界被截断，"所有路径都覆盖"这个全称量化就只覆盖了
+  // 一个子集 —— 结论不可信。必须先拒绝，不能当作通过。
+  if (enumeration.truncated) {
+    violations.push({
+      rule: 'K-2',
+      code: 'PATH_ENUMERATION_TRUNCATED',
+      message:
+        `路径枚举因 limits.maxTransitions=${spec.limits.maxTransitions} 被截断` +
+        `（剪掉 ${enumeration.prunedCount} 条候选）。` +
+        `无法断言"所有合法路径已被检查"，Fail Closed。`,
+    });
+    return { ok: false, violations };
+  }
 
   if (paths.length === 0) {
+    // 空集合上的全称量化恒真 —— 必须显式拒绝，否则会静默通过。
     violations.push({
       rule: 'K-2',
       code: 'NO_COMPLETION_PATH',

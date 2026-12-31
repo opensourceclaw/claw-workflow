@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Version](https://img.shields.io/badge/Version-0.1.0%20(F1)-blue.svg)](https://github.com/opensourceclaw/claw-workflow)
 [![Status](https://img.shields.io/badge/Status-F1%20Kernel%20MVP-orange.svg)](#milestones-and-progress)
-[![Tests](https://img.shields.io/badge/Tests-30%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/Tests-37%20passing-brightgreen.svg)](#testing)
 
 </div>
 
@@ -95,8 +95,8 @@ claw-workflow's value is measured by whether it reduces process-integration cost
 
 | Version | Date | Theme | Status |
 |---------|------|-------|--------|
-| **v0.1.0 (F1)** | 2026-12-31 | Kernel MVP: compile, K-1/K-2/K-3, deterministic hash, structure rules | **Current** |
-| v0.1.0 (F2-port) | 2026-12-31 | `WorkflowPersistencePort`: CAS, atomic commit, recovery classification | Current |
+| **v0.1.0 (F1)** | 2026-12-31 | Kernel MVP: compile, K-1/K-2/K-3, deterministic hash, structure rules | **MVP implemented — not yet accepted** |
+| v0.1.0 (F2-port) | 2026-12-31 | `WorkflowPersistencePort`: CAS, atomic commit, recovery classification | **Prototype — not yet accepted** |
 | F2 (SQLite) | — | Real SQLite adapter + crash injection | Blocked on claw-graph node-type extension |
 | F3 | — | DevClaw integrated shadow, zero real side effects | Blocked on claw-obs trace extension |
 | F4a | — | Second-domain contract compatibility | Planned |
@@ -271,9 +271,13 @@ npx tsc --noEmit
 Current state:
 
 ```
-tests 30   suites 9   pass 30   fail 0
+tests 37   suites 11   pass 37   fail 0
 tsc --noEmit: 0 errors
 ```
+
+**Acceptance status: not accepted.** An independent review returned Conditional Go with
+two P0 findings, both now fixed and covered by regression tests — but formal F1 acceptance
+is deferred until re-review. See "Not Yet Claimed" for what remains unproven.
 
 Coverage by area:
 
@@ -285,6 +289,8 @@ Coverage by area:
 | Deterministic hash | 5 | Key ordering, array ordering, undefined stripping, stability |
 | Structure rules | 6 | E1 / E6a / E6c / E21 / E22 / E35 |
 | Persistence port | 11 | CAS, atomicity, recovery classification |
+| P0 stitching semantics | 3 | A fan-out trim must be refused; a 1-in-1-out pure node may be stitched |
+| P0 path integrity | 3 | Empty path set and truncated enumeration must both refuse, with distinct codes |
 
 ---
 

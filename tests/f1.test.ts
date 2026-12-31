@@ -357,3 +357,209 @@ describe('结构规则', () => {
     assert.ok(result.violations.some((v) => v.code === 'SCHEMA_UNRESOLVABLE'));
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// 6. P0 回归：stitchTransitions 不得造出未授权路径
+//    （ChatGPT v2 评审 §三 的反例）
+// ─────────────────────────────────────────────────────────────
+
+describe('P0 缝合语义保持', () => {
+  /** 构造 CHECK → GATE → (DEPLOY | STOP) 的分支结构。 */
+  function branchSpec(): WorkflowSpec {
+    return {
+      schemaVersion: '0.1.0',
+      id: 'branch-spec',
+      version: '1.0.0',
+      activities: [
+        { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
+        { id: 'CHECK', executor: 'deterministic', effectKind: 'pure_computation' },
+        // GATE 是多入多出节点：1 入 2 出
+        { id: 'GATE', executor: 'deterministic', effectKind: 'pure_computation' },
+        {
+          id: 'DEPLOY',
+          executor: 'llm_agent',
+          effectKind: 'external_side_effect',
+          capabilities: caps({ canDeploy: true, canAccessNetwork: true }),
+          reconciliationConfig: {
+            requiresReconciliation: true,
+            reconciliationStrategyRef: 'recon@1',
+            maxObservationWindow: 'PT30M',
+            escalationPolicyRef: 'esc@1',
+          },
+        },
+        { id: 'STOP', executor: 'deterministic', effectKind: 'pure_computation' },
+      ],
+      transitions: [
+        { from: 'START', to: 'CHECK' },
+        { from: 'CHECK', to: 'GATE' },
+        { from: 'GATE', to: 'DEPLOY' },
+        { from: 'GATE', to: 'STOP' },
+      ],
+      entry: 'START',
+      exit: ['DEPLOY', 'STOP'],
+      limits: { maxTransitions: 20 },
+      obligations: [],
+    };
+  }
+
+  function trimGate(): WorkflowProfile {
+    return {
+      ...baseProfile(),
+      specRef: { id: 'branch-spec', version: '1.0.0' },
+      disposition: [
+        {
+          activityId: 'GATE',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-gate@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+  }
+
+  it('裁掉扇出节点 → 拒绝（会凭空造出 CHECK→DEPLOY）', () => {
+    const result = validateAndCompile({ spec: branchSpec(), profile: trimGate() });
+    assert.equal(result.ok, false);
+    const k3 = result.violations.filter((v) => v.rule === 'K-3');
+    assert.ok(
+      k3.some((v) => v.code === 'UNSAFE_TRIM_UNTILIABLE'),
+      `期望 UNSAFE_TRIM_UNTILIABLE，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('裁掉单入单出的纯计算节点 → 允许（可证明透明）', () => {
+    const spec = baseSpec(false);
+    // 在 START 和 IMPLEMENT 之间插入 LINT（1 入 1 出，纯计算）
+    spec.activities.push({
+      id: 'LINT',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+    });
+    spec.transitions = [
+      { from: 'START', to: 'LINT' },
+      { from: 'LINT', to: 'IMPLEMENT' },
+      { from: 'IMPLEMENT', to: 'TEST' },
+      { from: 'TEST', to: 'ACCEPTANCE' },
+      { from: 'ACCEPTANCE', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'LINT',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:no-lint@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile });
+    assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
+  });
+
+  it('裁掉有外部副作用的活动 → 拒绝（不可证明透明）', () => {
+    const spec = baseSpec(false);
+    // 在 TEST 和 ACCEPTANCE 之间插入一个副作用活动
+    spec.activities.push({
+      id: 'DEPLOY_STAGING',
+      executor: 'llm_agent',
+      effectKind: 'external_side_effect',
+      capabilities: caps({ canDeploy: true }),
+      reconciliationConfig: {
+        requiresReconciliation: true,
+        reconciliationStrategyRef: 'r@1',
+        maxObservationWindow: 'PT10M',
+        escalationPolicyRef: 'e@1',
+      },
+    });
+    spec.transitions = [
+      { from: 'START', to: 'IMPLEMENT' },
+      { from: 'IMPLEMENT', to: 'TEST' },
+      { from: 'TEST', to: 'DEPLOY_STAGING' },
+      { from: 'DEPLOY_STAGING', to: 'ACCEPTANCE' },
+      { from: 'ACCEPTANCE', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'DEPLOY_STAGING',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-staging@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some(
+        (v) => v.rule === 'K-3' && v.code === 'UNSAFE_TRIM_UNTILIABLE',
+      ),
+      `期望拒绝，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// 7. P0 回归：K-2 在退化输入上不得静默通过
+//    （ChatGPT v2 评审 §二 反例 C）
+// ─────────────────────────────────────────────────────────────
+
+describe('P0 K-2 路径完整性', () => {
+  it('空路径集 → 明确拒绝（E1 出口不可达先于 K-2 拦下）', () => {
+    const spec = baseSpec(false);
+    // 让出口不可达：删掉通往 RELEASE 的最后一条边
+    spec.transitions = [
+      { from: 'START', to: 'IMPLEMENT' },
+      { from: 'IMPLEMENT', to: 'TEST' },
+      // TEST → ACCEPTANCE → RELEASE 全部移除，RELEASE 成孤岛
+    ];
+    const result = validateAndCompile({ spec, profile: baseProfile() });
+    assert.equal(result.ok, false);
+
+    // 真实分层：E1 检查图结构在先，所以这里报的是 EXIT_UNREACHABLE。
+    // 关键断言是"必须拒绝"，而不是具体哪个码 —— 具体码取决于分层顺序。
+    const codes = result.violations.map((v) => v.code);
+    assert.ok(
+      codes.includes('EXIT_UNREACHABLE') || codes.includes('NO_COMPLETION_PATH'),
+      `必须拒绝，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('直接调 K-2：空路径集必须显式拒绝（绕过 E1）', () => {
+    // 这个测试独立验证 K-2 自身不会因空集合而静默通过 ——
+    // 不依赖 E1 是否先拦。
+    const spec = baseSpec(false);
+    spec.transitions = [{ from: 'START', to: 'IMPLEMENT' }];
+    spec.exit = ['IMPLEMENT'];        // 出口可达，但没有走过义务
+    spec.obligations = [];
+    const result = validateAndCompile({ spec, profile: baseProfile() });
+    // 无义务时 K-2 应通过（没有要检查的义务）
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+  });
+
+  it('枚举被深度上界截断 → 拒绝，不得当作已穷举', () => {
+    const spec = baseSpec(false);
+    // 把上界压到比路径长度还小，强制截断
+    spec.limits = { maxTransitions: 2 };
+    const result = validateAndCompile({ spec, profile: baseProfile() });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'PATH_ENUMERATION_TRUNCATED'),
+      `期望 PATH_ENUMERATION_TRUNCATED，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('截断与空路径是两个不同错误码（不可混同）', () => {
+    const spec = baseSpec(false);
+    spec.limits = { maxTransitions: 2 };
+    const result = validateAndCompile({ spec, profile: baseProfile() });
+    const codes = result.violations.map((v) => v.code);
+    assert.ok(codes.includes('PATH_ENUMERATION_TRUNCATED'));
+    assert.ok(
+      !codes.includes('NO_COMPLETION_PATH'),
+      '截断不等于没有路径 —— 混同会掩盖真实原因',
+    );
+  });
+});

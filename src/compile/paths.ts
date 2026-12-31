@@ -15,7 +15,30 @@ import type { WorkflowSpec } from '../types/spec.ts';
  * 上界的语义：路径最多包含 maxTransitions 个节点。
  * 契约允许环（否则 maxTransitions 无意义），所以必须有上界。
  */
+export interface PathEnumeration {
+  paths: string[][];
+  /**
+   * 枚举是否因深度上界被截断。
+   *
+   * ChatGPT P0：不能把"枚举结果不完整"当作"已穷举所有路径"。
+   * 空集合上的全称量化恒真 —— 若路径被截断到空，K-2 会静默通过。
+   */
+  truncated: boolean;
+  /** 被剪掉的候选数（触达上界而未能完成的路径）。 */
+  prunedCount: number;
+}
+
 export function enumeratePaths(spec: WorkflowSpec): string[][] {
+  return enumeratePathsDetailed(spec).paths;
+}
+
+/**
+ * 带截断标记的路径枚举。
+ *
+ * 与 enumeratePaths 的区别：它会报告自己有没有因深度上界剪掉路径。
+ * K-2 必须用这个，不能用不带标记的版本 —— 否则截断会被当成"没有路径"。
+ */
+export function enumeratePathsDetailed(spec: WorkflowSpec): PathEnumeration {
   const maxDepth = spec.limits.maxTransitions;
   const exits = new Set(spec.exit);
 
@@ -27,9 +50,13 @@ export function enumeratePaths(spec: WorkflowSpec): string[][] {
   }
 
   const paths: string[][] = [];
+  let prunedCount = 0;
 
   const walk = (node: string, path: string[], seen: Set<string>): void => {
-    if (path.length > maxDepth) return;
+    if (path.length > maxDepth) {
+      prunedCount += 1;   // ← 被上界剪掉，不是"没有路径"
+      return;
+    }
     if (exits.has(node)) paths.push([...path]);
 
     for (const next of adjacency.get(node) ?? []) {
@@ -43,7 +70,7 @@ export function enumeratePaths(spec: WorkflowSpec): string[][] {
   };
 
   walk(spec.entry, [spec.entry], new Set([spec.entry]));
-  return paths;
+  return { paths, truncated: prunedCount > 0, prunedCount };
 }
 
 /** 可达活动集合（E1 的可达性检查，也是 K-2 的适用范围）。 */
