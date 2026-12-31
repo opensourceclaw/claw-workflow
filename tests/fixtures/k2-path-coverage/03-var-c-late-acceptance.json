@@ -1,0 +1,142 @@
+{
+  "fixtureId": "k2-var-c-enforcement-point",
+  "spec": {
+    "schemaVersion": "0.1.0",
+    "id": "k2-fixture-spec",
+    "version": "1.0.0",
+    "activities": [
+      {
+        "id": "START",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      },
+      {
+        "id": "IMPLEMENT",
+        "executor": "llm_agent",
+        "effectKind": "workspace_write"
+      },
+      {
+        "id": "TEST",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      },
+      {
+        "id": "ACCEPTANCE",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      },
+      {
+        "id": "RELEASE",
+        "executor": "llm_agent",
+        "effectKind": "external_side_effect",
+        "capabilities": {
+          "canDeploy": true,
+          "canAccessNetwork": true,
+          "canInvokeExternalTools": true
+        }
+      },
+      {
+        "id": "POST_AUDIT",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      }
+    ],
+    "transitions": [
+      {
+        "from": "START",
+        "to": "IMPLEMENT"
+      },
+      {
+        "from": "IMPLEMENT",
+        "to": "TEST"
+      },
+      {
+        "from": "TEST",
+        "to": "ACCEPTANCE"
+      },
+      {
+        "from": "ACCEPTANCE",
+        "to": "RELEASE"
+      },
+      {
+        "from": "IMPLEMENT",
+        "to": "RELEASE"
+      },
+      {
+        "from": "RELEASE",
+        "to": "POST_AUDIT"
+      },
+      {
+        "from": "POST_AUDIT",
+        "to": "ACCEPTANCE"
+      }
+    ],
+    "entry": "START",
+    "exit": [
+      "RELEASE",
+      "ACCEPTANCE"
+    ],
+    "limits": {
+      "maxTransitions": 20
+    }
+  },
+  "obligations": [
+    {
+      "id": "OBL-ACCEPTANCE",
+      "kind": "minimum_acceptance",
+      "source": "spec",
+      "basisRef": "policy:release-requires-acceptance",
+      "enforcementPoint": {
+        "kind": "before_activity",
+        "activityId": "RELEASE"
+      },
+      "anyOf": [
+        {
+          "id": "FULFILL-A",
+          "allOfActivities": [
+            "TEST",
+            "ACCEPTANCE"
+          ],
+          "orderConstraints": [
+            {
+              "before": "TEST",
+              "after": "ACCEPTANCE"
+            }
+          ],
+          "evidenceRequirements": [
+            {
+              "kind": "artifact",
+              "validatorRef": "acceptance-record@1"
+            }
+          ],
+          "registrationRef": "registry:devclaw/fulfill-a@1.0.0"
+        },
+        {
+          "id": "FULFILL-B",
+          "allOfActivities": [
+            "ACCEPTANCE"
+          ],
+          "orderConstraints": [],
+          "evidenceRequirements": [
+            {
+              "kind": "approval",
+              "validatorRef": "manual-signoff@1"
+            }
+          ],
+          "registrationRef": "registry:devclaw/fulfill-b@1.0.0"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "verdict": "REJECT",
+    "violations": [
+      {
+        "rule": "K-2",
+        "code": "PATH_WITHOUT_OBLIGATION_COVERAGE",
+        "obligationId": "OBL-ACCEPTANCE"
+      }
+    ]
+  },
+  "$comment": "变体C（修正版）：单独测 enforcementPoint。做法：删掉所有 ACCEPTANCE↔RELEASE 的顺序约束，改由一条 RELEASE→ACCEPTANCE 的边形成「先发布后验收」的路径。这样 P1 满足顺序约束，但验收晚于部署 = 检查点违反。"
+}

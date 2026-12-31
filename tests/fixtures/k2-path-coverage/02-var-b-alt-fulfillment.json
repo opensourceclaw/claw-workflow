@@ -1,0 +1,131 @@
+{
+  "$comment": "变体B：FULFILL-B 改用 IMPLEMENT 履行。期望 ACCEPT（P2 被覆盖）。",
+  "fixtureId": "k2-var-b-alternate-fulfillment",
+  "spec": {
+    "schemaVersion": "0.1.0",
+    "id": "k2-fixture-spec",
+    "version": "1.0.0",
+    "activities": [
+      {
+        "id": "START",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      },
+      {
+        "id": "IMPLEMENT",
+        "executor": "llm_agent",
+        "effectKind": "workspace_write"
+      },
+      {
+        "id": "TEST",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      },
+      {
+        "id": "ACCEPTANCE",
+        "executor": "deterministic",
+        "effectKind": "pure_computation"
+      },
+      {
+        "id": "RELEASE",
+        "executor": "llm_agent",
+        "effectKind": "external_side_effect",
+        "capabilities": {
+          "canDeploy": true,
+          "canAccessNetwork": true,
+          "canInvokeExternalTools": true
+        }
+      }
+    ],
+    "transitions": [
+      {
+        "from": "START",
+        "to": "IMPLEMENT"
+      },
+      {
+        "from": "IMPLEMENT",
+        "to": "TEST"
+      },
+      {
+        "from": "TEST",
+        "to": "ACCEPTANCE"
+      },
+      {
+        "from": "ACCEPTANCE",
+        "to": "RELEASE"
+      },
+      {
+        "from": "IMPLEMENT",
+        "to": "RELEASE"
+      }
+    ],
+    "entry": "START",
+    "exit": [
+      "RELEASE"
+    ],
+    "limits": {
+      "maxTransitions": 20
+    }
+  },
+  "obligations": [
+    {
+      "id": "OBL-ACCEPTANCE",
+      "kind": "minimum_acceptance",
+      "source": "spec",
+      "basisRef": "policy:release-requires-acceptance",
+      "enforcementPoint": {
+        "kind": "before_activity",
+        "activityId": "RELEASE"
+      },
+      "anyOf": [
+        {
+          "id": "FULFILL-A",
+          "allOfActivities": [
+            "TEST",
+            "ACCEPTANCE"
+          ],
+          "orderConstraints": [
+            {
+              "before": "TEST",
+              "after": "ACCEPTANCE"
+            },
+            {
+              "before": "ACCEPTANCE",
+              "after": "RELEASE"
+            }
+          ],
+          "evidenceRequirements": [
+            {
+              "kind": "artifact",
+              "validatorRef": "acceptance-record@1"
+            }
+          ],
+          "registrationRef": "registry:devclaw/fulfill-a@1.0.0"
+        },
+        {
+          "id": "FULFILL-B",
+          "allOfActivities": [
+            "IMPLEMENT"
+          ],
+          "orderConstraints": [
+            {
+              "before": "IMPLEMENT",
+              "after": "RELEASE"
+            }
+          ],
+          "evidenceRequirements": [
+            {
+              "kind": "approval",
+              "validatorRef": "manual-signoff@1"
+            }
+          ],
+          "registrationRef": "registry:devclaw/fulfill-b@1.0.0"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "verdict": "ACCEPT",
+    "violations": []
+  }
+}
