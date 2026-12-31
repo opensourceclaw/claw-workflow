@@ -1,5 +1,15 @@
 # claw-workflow v1.0.0 新方案：六方联合评审卷（共享）
 
+> ## ⚠️ 重要更正（2026-12-31 17:2x，Friday 评审后补）
+>
+> **本文 §4 的四份契约是「按想象写的」，已被方案文档 §3.0–3.8 取代。**
+>
+> 核实家族实际接口后发现：`claw-gov` 的签名是 `checkPermission(action, params?)` 返回 `PermissionResult`（不是本文的 `GovernanceDecision`）；`claw-eva` 已有 owner 契约 `EvaluationResult`，verdict 是四值 `pass/fail/partial/neutral`（不是本文的三值）；`claw-decision` 是 40 行占位无 API；且本文**完全漏了事件流契约**。
+>
+> **请以 `docs/plans/claw-workflow-v1.0.0-family-kernel-plan-20261231.md` 的 §3.0–3.8 为准。**
+>
+> 本文 §4 保留作为「错误样本」——它正是「没读接口就写契约」的实物证据。
+
 > **本文是所有六方共用的评审材料。** 各席位另有自己的任务书，说明各自的视角与必须回答的问题。
 >
 > **请先读本文，再看你的任务书。**

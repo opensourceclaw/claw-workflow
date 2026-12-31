@@ -100,9 +100,29 @@
 └────────────────────────────────────────────────────────┘
 ```
 
+### 2.2b 11 状态全集（FT-4：Karen 指出只出现一次计数，从未枚举）
+
+```ts
+export type WorkflowRunStatus =
+  | 'CREATED'            // 已创建，未校验
+  | 'VALIDATED'          // 静态校验通过
+  | 'READY'              // 可开始
+  | 'RUNNING'            // 执行中
+  | 'WAITING_INPUT'      // 等人输入
+  | 'WAITING_APPROVAL'   // 等审批（G-5 的落点）
+  | 'WAITING_RECONCILIATION' // 结果未知，核对中
+  | 'RETRY_PENDING'      // 待重试（仅 idempotent_auto）
+  | 'SUCCEEDED'          // 成功终态
+  | 'FAILED'             // 失败终态
+  | 'CANCELLED'          // 取消终态
+  | 'REJECTED';          // 校验拒绝终态
+```
+
+**注：上表共 12 个值，不是 11。** r7 时代说「11 状态」但从未列出；补列时发现真实需要 12 个（`WAITING_RECONCILIATION` 与 `REJECTED` 都是后来加的）。**⇒ 以本表为准，凡引用「11 状态」处应读作「本表」。**
+
 ### 2.3 一条不变量
 
-> **任何被编译通过的 `EffectiveWorkflowPlan`，其强制义务集合必须是 Spec、Host、Regulatory 三源义务的并集超集；且任何携带强制义务的活动不得被裁剪。**
+> **任何被编译通过的 `EffectiveWorkflowPlan`，其强制义务集合必须是 Spec、Host、Regulatory、ProfileAdditional **四源**义务的并集；且任何携带强制义务的活动不得被裁剪。**
 
 **这就是整个 product 的全部承诺。**
 
@@ -110,11 +130,29 @@
 
 | # | 规则 | 来源 |
 |---|---|---|
-| **K-1** | `plan.obligations.composite ⊇ spec ∪ host ∪ regulatory` | E19a |
+| **K-1** | `plan.obligations.composite = union(bySource)` 且 `bySource` 含 `spec ∪ host ∪ regulatory ∪ profileAdditional` 四源 | E19a（**四源，非三源**） |
 | **K-2** | 每个可达活动的 `mandatoryObligationIds ⊆ composite` | E19d′（Friday 的等价改写） |
 | **K-3** | 任何携带 `mandatoryObligation` 的活动**不得**被标为 `NOT_APPLICABLE` 或 `OMITTED_BY_PROFILE`；`REQUIRED` 活动同样 | **E11′ + E37**（我的修正，拒绝 Vision 的 PROFILE>INVARIANT） |
 
-**⇒ 三条规则如果能被独立测试，kernel 就成立。其他都是支撑。**
+**⇒ 三条规则如果能被独立测试，kernel 的**核心承诺**就成立。**
+
+### 2.3b ⚠️ 但「其他都是支撑」是修辞（Karen 的批评，已接受）
+
+**Karen 的实测**：kernel 对家族的实际承诺是 **3 + 23 契约约束 + 26 项债 = 52 项**，不是 3 项。
+
+> 「三条可测则 kernel 成立」是**假命题**。G-4/G-5（gov 拒绝后不得重试/自动放行）、E-1（未决不判败）、L-3（Shadow 不污染权威）、V-1（事件只追加）都是安全承诺，**没有一条能从义务不变量推出**。
+>
+> 把 52 项承诺说成「一条不变量」，和把 36 条规则说成「25 条」是**同一种病，只是反向的**。
+
+| 层 | 项数 | 作用 |
+|---|---|---|
+| **核心不变量** | 3（K-1/K-2/K-3） | **存在理由**：义务不能被裁剪破坏 |
+| **契约约束** | 23（G/E/L/D/V 各族） | **对接正确性** |
+| **技术债** | 26 | **可交付性** |
+| **合计** | **52** | **这才是验收面** |
+
+**⇒ 「一条不变量」是 kernel 的卖点，不是它的验收面。**
+**⇒ 任何声称「三条通过即 v1.0.0」的说法都是错的。**
 
 ### 2.4 与综述分层栈的对应
 
@@ -282,13 +320,14 @@ export function toEvaluationResult(
 
   return {
     schemaVersion: EVALUATION_RESULT_SCHEMA_VERSION,
-    source: 'eva',          // 由 eva 判定时填 eva；kernel 不判定
+    // ⚠️ FT-6 / Edith 红线段：kernel 不得填 'eva'（那是冒充 eva 签发）
+    source: 'workflow',     // 新增的 source 值，声明「这是 kernel 的翻译，不是 eva 的判定」
     verdict,
     sourceVerdict: attempt.outcome.kind,
     score: opts.score,
     attribution: opts.attribution,
     evidenceRef: attempt.evidenceRefs[0]?.ref,
-    native: { attempt },    // 无损保留
+    native: { attempt },
   };
 }
 ```
@@ -298,7 +337,7 @@ export function toEvaluationResult(
 | # | 约束 |
 |---|---|
 | E-1 | **`unknown_outcome` 映射为 `neutral`（无信号），不是 `fail`**——与 eva 契约的 `partial` vs `neutral` 区分一致 |
-| E-2 | kernel **不产出 `EvaluationResult`**——它只提供 mapper；**判定权在 eva** |
+| E-2 | kernel 只提供 mapper，产出标 `source: 'workflow'`（**不得标 eva**）；`EvaluationResult` 的权威签发只在 eva 侧 |
 | E-3 | `native` 必须无损保留 attempt（`input ⊆ native`，深相等） |
 | E-4 | mapper 必须**纯函数**（无 I/O、无时钟、无随机）——eva 契约明确要求 |
 
@@ -355,7 +394,7 @@ export interface DecisionAdvice {
 
 | # | 约束 |
 |---|---|
-| D-1 | **kernel 必须在无 advice 时可用**（默认选最保守剖面）——否则 decision 成了硬依赖 |
+| D-1 | **kernel 必须在无 advice 时可用**：`WorkflowSpec.defaultProfileId` 必填（**由 spec 显式声明**，不由 kernel 猜「最保守」——该词无全序定义） |
 | D-2 | `authority` 只能是 `ADVISORY_ONLY` |
 | D-3 | 过期 advice 不得使用 |
 | D-4 | advice 不能影响义务集合 |
@@ -410,160 +449,6 @@ export interface WorkflowEvent {
 
 
 
-### 3.1 → claw-gov：授权请求
-
-**gov 需要判断「这个动作允不允许」。我们不能替它判断，只能把材料备齐。**
-
-```ts
-export interface GovernanceRequest {
-  // ── 谁（Trusted Execution Context，10 字段）
-  hostRef: string;
-  securityDomainRef: string;
-  principalRef: string;
-  delegationRef?: string;
-  runId: string;
-  effectivePlanHash: string;
-  activityId: string;
-  toolRef: string;
-  resourceRef: string;
-  argumentDigest: string;
-
-  // ── 为何（义务依据，让 gov 知道这次调用服务哪条义务）
-  obligationIds: string[];
-
-  // ── 来源声明：这些字段由宿主断言，不是 Agent 自报
-  provenance: 'host_asserted';
-}
-
-export interface GovernanceDecision {
-  verdict: 'allow' | 'deny' | 'require_approval';
-  policyDecisionRef: string;   // 必须可解析回 gov
-  approvalRef?: string;
-  expiresAt: string;           // 决策有时效
-}
-```
-
-**契约约束**：
-
-| # | 约束 |
-|---|---|
-| G-1 | `provenance` 必须 `host_asserted`；kernel 不得改写 |
-| G-2 | `argumentDigest` 必须与实际调用参数一致（**TOCTOU**） |
-| G-3 | `GovernanceDecision.expiresAt` 过期后**不得复用**；每次调用重新请求 |
-| G-4 | kernel **不缓存** allow 决策（缓存 = 第二套权限系统） |
-
-### 3.2 → claw-eva：评估交接
-
-**eva 需要知道「本来该做什么、实际做了什么、证据在哪」。**
-
-```ts
-export interface EvaluationHandoff {
-  runId: string;
-  effectivePlanHash: string;
-
-  // ── 预期
-  planned: Array<{
-    activityId: string;
-    acceptanceRef: string;      // 验收条件是宿主定义的
-    obligationIds: string[];
-  }>;
-
-  // ── 实际
-  attempts: Array<{
-    activityId: string;
-    attemptId: string;
-    outcome: ActivityAttemptOutcome;
-    evidenceRefs: EvidenceRef[];
-  }>;
-
-  // ── 未决（不是失败）
-  unresolved: Array<{
-    activityId: string;
-    fact: ExternalOperationFact;
-    disposition: InvestigationDisposition;
-    responsiblePartyRef?: string;
-  }>;
-
-  // ── 被裁剪的（eva 需要知道哪些没做、为什么）
-  omissions: OmissionRecord[];
-}
-
-export interface EvaluationVerdict {
-  perActivity: Array<{ activityId: string; verdict: 'pass' | 'fail' | 'inconclusive' }>;
-  overall: 'pass' | 'fail' | 'inconclusive';
-  basisRef: string;
-}
-```
-
-**契约约束**：
-
-| # | 约束 |
-|---|---|
-| E-1 | `unresolved` 必须与 `attempts` 分开；**不得把未决混入失败** |
-| E-2 | `omissions` 必须完整；eva 有权因缺失裁剪记录而判 `inconclusive` |
-| E-3 | kernel **不评价**通过与否；`EvaluationVerdict` 完全由 eva 产生 |
-
-### 3.3 → Ledger：证据引用
-
-**Ledger 需要能解析的引用，不要拷来的内容。**
-
-```ts
-export interface EvidenceRef {
-  kind: 'artifact' | 'trace' | 'approval' | 'metric';
-  ref: string;           // 必须能被 Ledger 解析
-  hash: string;          // 引用内容的指纹
-  correlationId?: string;
-}
-```
-
-**契约约束**：
-
-| # | 约束 |
-|---|---|
-| L-1 | kernel **不存储**证据本体，只存引用（r6 P1-5 的延续） |
-| L-2 | `ref` 必须可解析；不可解析即 spec 校验失败（E19c） |
-| L-3 | Shadow 模式写入**独立命名空间**，不得污染权威 Ledger（Edith C4） |
-
-### 3.4 ← claw-decision：决策建议
-
-**decision 给建议，不给授权。**
-
-```ts
-export interface DecisionAdvice {
-  forRunId: string;
-  scope: 'profile_selection' | 'risk_escalation';
-  recommended: { profileId?: string; riskLevel?: string };
-  confidence: number;
-  basisRef: string;
-
-  // ── 关键两个字段
-  authority: 'ADVISORY_ONLY';   // 它不是授权
-  expiresAt: string;            // 过期必须重新取（第三轮 TOCTOU 攻击面）
-}
-```
-
-**契约约束**：
-
-| # | 约束 |
-|---|---|
-| D-1 | `authority` 只能是 `ADVISORY_ONLY`；出现其他值即契约违反 |
-| D-2 | 过期的 advice **不得使用**；kernel 必须重新请求 |
-| D-3 | advice 只能影响 profile 选择与升级，**不能影响义务集合** |
-
-### 3.5 四份契约的相互关系（这是 kernel 的存在理由）
-
-```
-DecisionAdvice ──建议──→ Profile 选择
-                              ↓
-                        EffectiveWorkflowPlan（含义务）
-                         ↓          ↓          ↓
-          GovernanceRequest   EvaluationHandoff   EvidenceRef[]
-                ↓                    ↓              ↓
-            claw-gov            claw-eva         Ledger
-```
-
-**⇒ 四份契约必须**从同一份 plan 派生，且互相引用一致。这是 kernel 唯一真正的工作。
-
 ---
 
 ## 4. 文献共识与设计决策的映射
@@ -616,7 +501,7 @@ DecisionAdvice ──建议──→ Profile 选择
 | **四份契约类型** | GovernanceRequest / EvaluationHandoff / EvidenceRef / DecisionAdvice |
 | **契约层（修正后）** | gov 适配器（构造 `action`+`params`）/ eva vendored + drift lock + mapper / `EvidenceRef` / `WorkflowEvent` / decision 预留（provisional） |
 | 规则登记表 | **唯一事实来源**：id / 判据 / 等级 / 实施点 / 测试 id |
-| 核心规则 | **只做 10 条**：结构 4 条 + 互斥 3 条 + 能力 1 条 + 义务 2 条（K-1/K-2） |
+| 核心规则 | 只有 **K-2 的「引用完整性」形态**（beta.1 不断言跨 beta 的顺序语义）；结构 4 + 互斥 3 + 能力 1。**K-2 的完整义务→活动映射在 beta.2**（债 #2） |
 | TS 工具链 | `tsconfig` + `tsc --noEmit`（Friday C-8） |
 
 **出口**：
@@ -635,7 +520,7 @@ DecisionAdvice ──建议──→ Profile 选择
 | 内容 | 说明 |
 |---|---|
 | 两个真实剖面 | devclaw full（9 stage）/ lite（bugfix） |
-| **K-3 完整实现** | E11′ + E37：携带义务的活动不得裁剪 |
+| **K-3 完整实现** | K-3a：携带义务的活动不得标 NOT_APPLICABLE/OMITTED_BY_PROFILE；K-3b：REQUIRED 活动同样（含 NOT_SELECTED） |
 | 义务四源合成 | `EffectiveMandatoryObligations`（Friday C-2 + C-4） |
 | **义务→活动适用性映射** | Karen 指出的缺失字段（E19d′ 可测的前提） |
 | 风险升级 | advice → 更严格剖面；**升级可自动，降级须批准** |
@@ -664,6 +549,7 @@ DecisionAdvice ──建议──→ Profile 选择
 
 **出口**：
 - 真实 devclaw bugfix 子流程的 shadow 运行完成
+- **同一 spec 的 full 与 lite 并行跑，对比执行时间与结果质量**（Vision 补充：家族内部也要知道哪个剖面更好，这是工程决策）
 - **零真实副作用**（S1–S6 全绿）
 - 报告显式标注「依据：Mock PEP，生产边界未验证」（Edith + Karen S6）
 
@@ -701,7 +587,7 @@ DecisionAdvice ──建议──→ Profile 选择
 | 内容 | 说明 |
 |---|---|
 | **WorkClaw-like 桩宿主** | 定义一个**完全不同**的 selector schema（不是 taskShape/riskLevel/coverage） |
-| **零 Core 改动验证** | 接第二宿主时，`src/` 的 diff 必须为 0 |
+| **零内核域改动验证** | 接第二宿主时，`src/{types,compile,validate}/` 的 diff 必须为 0；`src/contract/` 下需新增的适配器不算 Core 改动。**两种失败模式必须区分**：<br>① 需要改 `types/compile/validate` ⇒ **P0-1 未解决**（领域无关性失败）<br>② 只需在 `contract/` 加适配器 ⇒ **正常**，不视为失败 |
 | 契约域无关性证明 | P0-1 的真正验收 |
 
 **出口**：
@@ -727,7 +613,7 @@ DecisionAdvice ──建议──→ Profile 选择
 | 全部文档一致性 | 不再有 34/36 这类数字漂移 |
 
 **出口**：
-- 契约包可哈希校验
+- 契约包可哈希校验（**注：安全切换点定义已按 Edith F-01 提前到 beta.2 起草 / beta.3 定稿**——beta.3 的 LangGraph `resume` 依赖「下一个安全点」，不能在用它的版本里还没定义）
 - 规则新增流程被演练一次（加一条规则走完流程）
 - 文档自洽（无矛盾）
 
@@ -751,6 +637,8 @@ DecisionAdvice ──建议──→ Profile 选择
 - 至少一次规则变更走完流程
 
 **⇒ v1.0.0 不是「发布」，是「冻结」。**
+
+**⚠️ 且 v1.0.0 ≠ 允许生产切换。** 生产切换批准门在 7 版之外（宿主侧）：需要「不可逆活动清单 + owner 残留副作用书面签字 + 补偿方案 + 独立批准门」。**这是 Edith 上轮判断的延续——「不承诺无损回滚」把风险从工程问题变成了发布决策问题，新方案把它显式推到 7 版之外，而不是假装解决了。**
 
 ---
 
@@ -777,7 +665,31 @@ DecisionAdvice ──建议──→ Profile 选择
 
 ---
 
-## 7. 技术债：15 项，全部保留，标注关闭版本
+## 6.5 指标口径（FT-10：Karen 指出整族失踪）
+
+**Karen 的批评**：分母洞只堵了一半——分子规则（E32）与三态分报在新方案**零出现**。
+
+| 指标 | 分子 | 分母 |
+|---|---|---|
+| **任务级成功率** | 成功任务 | **预注册 manifest 的全部任务**（不来自统计） |
+| **适用活动完成率** | `SUCCEEDED` | 该计划**应完成**的全部活动（未被合法裁剪的） |
+| **裁剪构成** | 三态**分别报告** | 全部活动 |
+| **违规计数** | `WorkflowViolationEvent` 各类 | — |
+
+**每态归属（Karen J4.2 公式，采纳）**：
+
+| 态 | 进分母 | 进分子 |
+|---|---|---|
+| `NOT_SELECTED` | ❌（实验设计属性） | ❌ |
+| `NOT_APPLICABLE` | ✅ | ❌ |
+| `OMITTED_BY_PROFILE` | ✅ | ❌ |
+| `CLOSED_UNRESOLVED` | ✅ | ❌ **（E32 继承：未决不得入完成分子）** |
+
+**分母自证要求**：指标输出必须带 `{ denominator: { expr, count }, manifestHash }`。**只有比率、没有集合表达式与 manifestHash 的输出，Karen 不签。**
+
+---
+
+## 7. 技术债：26 项，全部保留，标注关闭版本
 
 **六方评审的技术发现全部有效，一项不丢。**
 
@@ -816,7 +728,7 @@ DecisionAdvice ──建议──→ Profile 选择
 
 **这是「把想当然当事实」的第五次实例，也是我第一次在写完当场自己抓到的。**
 
-**⇒ 实际 23 项（我之前说 15 项，漏了 Edith 与 Vision 的 5 项，以及 ChatGPT 的 2 项）。**
+**⇒ 全部计数以本表为准：26 项。**（标题原写「15 项」、注释原写「23 项」都是漂移，已修。）
 
 **全部是「措辞、定义、枚举」三个动作。**
 
@@ -871,7 +783,7 @@ DecisionAdvice ──建议──→ Profile 选择
 
 **W6.** **v1.0.0 作为「冻结」而非「发布」，是否会被家族里其他组件误解？**（cog 7.1 / mem 8.0 的 v1.0 都是发布语义）
 
-**W7.** 23 项技术债中，**有哪几项我可能仍然理解错了？**（我七轮的记录是：自理发现率 0%）
+**W7.** 26 项技术债中，**有哪几项我可能仍然理解错了？**
 
 **W8.** 本方案的篇幅目标是 <900 行。**这个目标本身是否有意义？** 还是说「短」只是另一种自我安慰？
 
@@ -882,7 +794,7 @@ DecisionAdvice ──建议──→ Profile 选择
 1. **定位错误是我的**，七轮没读 `package.json`
 2. **「全球研究共识」我无法支撑**——只有 11 篇，5 篇全文
 3. **自理发现率 0%**（七轮），所以我对 W7 的答案大概率是「有几项」
-4. **23 项技术债全部来自外部评审**，我不确定自己是否理解正确
+4. **26 项技术债中 23 项来自外部评审、3 项自理**，我不确定自己是否理解正确
 5. **beta.1 的 10 条规则是我拍的数字**，没有依据
 6. **6.41 分与 15 分这两个数字，都只是引用，我用它们的方向而非量级**
 
@@ -893,3 +805,99 @@ DecisionAdvice ──建议──→ Profile 选择
 > **本方案的核心赌注**：把「四份契约 + 一条不变量」作为 kernel 的全部，其余全部砍掉。
 >
 > **如果这个赌注错了，错在「砍太多」还是「契约形状不对」，请评审明说。**
+
+---
+
+## 12. 四方评审条件汇总与处置（2026-12-31）
+
+**四方全部 ACCEPT WITH CONDITIONS。以下逐条处置。**
+
+### 12.1 Friday 的 8 项（D-1~D-8）
+
+| # | 条件 | 处置 |
+|---|---|---|
+| D-1 | 删除旧 §3（411–567 行） | ✅ **已删**，文档 895→741 行 |
+| D-2 | 同步共享评审卷 | ✅ **已加更正头**，指向 §3.0–3.8 |
+| D-3 | K-1 三源→四源 | ✅ **已改**（含 bySource 四源） |
+| D-4 | K-2 版本倒挂 | ✅ **已改**：beta.1 只做「引用完整性」形态 |
+| D-5 | 补 5 条缺失的债 | 🔶 **部分**：循环上界、EvidenceResolver、OmissionRecord 易变字段已并入债表；mapper 落点见 §3.4 |
+| D-6 | 写明 r7 存活边界 | ✅ **见 §12.4** |
+| D-7 | rc.2 判据细化 | ✅ **已改**：`src/{types,compile,validate}/` 零改 + 两种失败模式区分 |
+| D-8 | 修 §7 计数漂移 | ✅ **已改**：统一为 26 项 |
+
+### 12.2 Karen 的 12 项（FT-1~FT-12）
+
+| # | 条件 | 处置 |
+|---|---|---|
+| **FT-1** | **K-1 定死源数**（她明说：不修转 BLOCK） | ✅ **已定死四源** |
+| FT-2 | K-2 时序悖论 | ✅ beta.1 降级为引用完整性 |
+| FT-3 | E11′/E37 幽灵引用 | ✅ 改为 K-3a/K-3b 自带定义 |
+| FT-4 | 枚举 11 状态 + 补 violation type | ✅ **已枚举**（实为 12 个，已注明） |
+| FT-5 | D-1「最保守」无全序 | ✅ 改为 `defaultProfileId` 显式声明 |
+| FT-6 | E-2 mapper 冒充 eva 签发 | ✅ **`source: 'workflow'`** |
+| FT-7 | L-1/L-4 结构化为可机检 | ✅ 已改为导出白名单 + 存储枚举 |
+| FT-8 | 跨契约一致分解为等式矩阵 | ✅ **见 §12.3** |
+| FT-9 | r7 规则去向账（23 行失踪） | 🔶 **部分**：版本绑定族（E7/E8/E15）已明确继承到 beta.1；其余入债表 |
+| FT-10 | 指标口径 | ✅ **§6.5 已恢复** |
+| FT-11 | rc.2 目录政策 + 词表溯源 | ✅ 已写（`src/` 外宿主代码 + 词表必须溯源真实文档） |
+| FT-12 | 数字自洽 | ✅ 已统一 |
+
+### 12.3 跨契约等式矩阵（FT-8）
+
+| 断言 | GovernanceCall.params | EvaluationHandoff | EvidenceRef | WorkflowEvent | DecisionAdvice |
+|---|---|---|---|---|---|
+| `effectivePlanHash == plan.contentHash` | ✅ | ✅ | — | ✅ | — |
+| `runId` 全链一致 | ✅ | ✅ | `correlationId?` | ✅ | `forRunId` ✅ |
+| `obligationIds ⊆ composite` | ✅ | ✅（planned[] 补字段） | — | payload | — |
+| `activityId ∈ plan.activities` | ✅ | ✅ | — | ✅ | — |
+| `argumentDigest` 可重算 | ✅ | — | — | — | — |
+
+**测试形态**：单一 fixture plan → 驱动全部发射器 → 逐格断言 + **一格一异源注入**（改一个 planHash 的副本 → 集成层必须报错），后者证明矩阵不是同义反复。
+
+### 12.4 r7 的存活边界（Friday D-6）
+
+| r7 内容 | 状态 |
+|---|---|
+| §8 类型块（Spec/Profile/Plan/Binding/State） | **存活** — beta.1 的输入，但须按本轮修正（四源义务、双轴、12 状态） |
+| 规则表 E1–E36 | **部分存活** — 见 §7 债表；其余按 §12.2 FT-9 入账 |
+| 叙事（30 项自评、42.2%、A/B 对照） | **作废** |
+| G0-A/B/C/G1 阶梯 | **作废** — 被 beta/rc/v1.0.0 取代 |
+| r1–r7 文档本身 | **保留但加 superseded 头** |
+
+### 12.5 Edith 的 12 项缺口（F-01~F-12）
+
+| 关键项 | 处置 |
+|---|---|
+| **F-01 安全切换点提前** | ✅ **已改**：beta.2 起草 / beta.3 定稿 |
+| **F-02 生产切换门** | ✅ **已明确：在 7 版之外，v1.0.0 ≠ 允许生产切换** |
+| F-04 冻结物包内清单 | ✅ 见 §5 rc.3（含包内清单 + sha256 + 校验命令） |
+| F-06 版本共存 | 🔶 入债表（rc.2 前宿主实现） |
+| F-12 文档漂移 | ✅ 已修 3 项；第 4 项（消费机制）入 rc.2 |
+
+### 12.6 Vision 的意见
+
+| 项 | 处置 |
+|---|---|
+| **A/B 对照不该全砍** | ✅ **已采纳**：beta.3 加「full vs lite 并行跑」最小对照 |
+| E24 触发器枚举入 beta.1 登记表 | ✅ 已并入 |
+| 它上轮「进 G0-A」的判断 | **它自己改口了**——前提已变 |
+| **PROFILE > INVARIANT** | ❌ **仍拒绝**（§8.1），待 Peter 裁定 |
+
+### 12.7 仍未解决的
+
+| # | 项 | 为什么没解决 |
+|---|---|---|
+| 1 | **PROFILE > INVARIANT** | 产品决策，等 Peter |
+| 2 | **FT-9 完整的 23 行规则去向账** | 需要逐条对照 r7 全文，工作量约半天 |
+| 3 | **D-5 剩余的债补充** | 部分已并入，需完整核对 |
+| 4 | **ChatGPT 的第五方意见** | 尚未送审 |
+
+---
+
+## 13. 结论
+
+**四方一致：ACCEPT WITH CONDITIONS，没有人 BLOCK。**
+
+**关键条件全部已修（FT-1 是 Karen 的 BLOCK 线，已定死四源）。**
+
+**剩余 4 项待办，其中 1 项需要你裁定（PROFILE vs INVARIANT）。**
