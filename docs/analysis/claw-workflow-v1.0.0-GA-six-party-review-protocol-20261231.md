@@ -125,7 +125,7 @@
 | 方 | 回执路径 | 状态 |
 |---|---|---|
 | Jarvis | `docs/analysis/review-jarvis-self-audit-20261231.md` | ✅ **已交** |
-| Friday | `inbox/inbox-results/receipt-friday-claw-workflow-v100-implementability-20261231.md` | ⏳ 待触发 |
+| Friday | `inbox/inbox-results/receipt-friday-claw-workflow-v100-implementability-20261231.md` | ✅ **已交（8 项条件）** |
 | Karen | `inbox/inbox-results/receipt-karen-claw-workflow-v100-testability-20261231.md` | ⏳ 待触发 |
 | Edith | `inbox/inbox-results/receipt-edith-claw-workflow-v100-release-20261231.md` | ⏳ 待触发 |
 | Vision | `inbox/inbox-design-review/receipt-vision-claw-workflow-v100-coherence-20261231.md` | ⏳ 待触发 |
@@ -141,7 +141,35 @@
 | **Edith** | ACCEPT WITH CONDITIONS | 发布侧可接纳；但 G0-A 出口缺「冻结物定义」；发现**4 处文档自相矛盾**（已修）+ G-01~G-14 缺口清单 |
 | **ChatGPT** | **先做探针（G0-0）** | 批准 G0-0；**G0-A/B 完整工程 defer**；**公共 API Freeze defer**；**v1.0.0-GA 不批准** |
 
-**三方共同点（重要）**：**都认为应该先验证价值，再投入完整工程。** 没有人说「直接做 G0-A」。
+| **Friday** | ACCEPT WITH CONDITIONS | **没有一条规则能按字面直接写**。8 项阻塞条件；E19d 不可实现但有**等价**的线性改写；规则编号有三套重叠体系，「36」无法复现 |
+
+**四方共同点（重要）**：**都认为应该先验证价值，再投入完整工程。** 没有人说「直接做 G0-A」。
+
+**Friday 的独立发现（与其他人不重合）**：
+
+| # | 发现 | 严重度 |
+|---|---|---|
+| 1 | **E19d 主语在类型系统中不存在**——义务是节点属性，契约里没有任何类型表达「路径级义务」 | 阻塞 |
+| 2 | **E19d 字面不可实现**（有环图路径无限），但有**等价**的节点级线性改写 E19d′（O(V+E)），**不是近似** | 阻塞 |
+| 3 | **「36 条」无法从文档复现**：去重前 40+ 个编号，三套并行体系，旧 E19 未删，E6c=E34、C1–C3=E16–E18（且与第三轮 P0 撞名）、E13/E23/E35 三重覆盖、E19a≈E20 | 阻塞 |
+| 4 | **`requiredInvariants: string[]` 的类型缺口在输入端仍存在**——第四轮只修了合成侧 | 阻塞 |
+| 5 | `OmissionRecord` 被 content 引用但未定义——「下一个 createdAt 事故」 | 阻塞 |
+| 6 | E30「降级为 UNKNOWN」与轴 1 不可变冲突（「降级」暗示改写） | 阻塞 |
+| 7 | `CLOSED_UNRESOLVED` 无出口、无重开语义、无归档规则 | 阻塞 |
+| 8 | 仓库是 39 行 CommonJS，无 TS 工具链——而这套契约的错误类别只有类型系统能拦 | 开工前置 |
+
+**Friday 对 KISS 的判断（重要，与 ChatGPT 不同）**：
+
+> **设计没有过度，但规则表过度了——过度在编号，不在架构。**
+
+- 5 层状态：**不过度**（每层回答独立问题）
+- 4 类义务来源：**不过度**（来源分离是审计价值载体）
+- 10 个上下文字段：**不过度**（数据形状，不是逻辑）
+- **36 条规则：过度——但过度的是编号系统**
+
+**成本拆解**：约 18 条是一行代码，6 条需小算法，3 条依赖解析器，5 条是运行时规则，5–7 条重复或应废除。**真正需要专门算法的只有图遍历两件事。**
+
+**⇒ Friday 的实际投入 2.5 小时，并主动核对了我修 Edith 矛盾的提交 `5ef3cce`，指出该提交没有解决它 8 项条件里的任何一项。**
 
 **ChatGPT 对我三处判断的纠正**（都是对的）：
 
