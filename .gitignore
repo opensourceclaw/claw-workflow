@@ -34,3 +34,5 @@ inbox/
 # plugin entry and devclaw init's build stage checks for it.
 !dist/
 !dist/index.js
+# 论文二进制不入库：可复现性由 arXiv ID 保证（见 docs/research/重点论文/README.md）
+docs/research/重点论文/*.pdf
