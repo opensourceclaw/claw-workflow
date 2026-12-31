@@ -140,7 +140,7 @@ export function describe(): {
     deliveryShape: DELIVERY_SHAPE,
     stage: 'F1 kernel MVP implemented; formal acceptance deferred',
     capabilities: [
-      'spec + profile compilation with trim stitching',
+      'spec + profile compilation; trim stitching only for registered transparent no-ops',
       'K-1 obligation preservation',
       'K-2 fulfillment coverage (path-based)',
       'K-3 safe profile transformation',
@@ -149,6 +149,7 @@ export function describe(): {
       'persistence port with CAS and recovery classification (in-memory)',
     ],
     notYetClaimed: [
+      'dataflow analysis — cannot prove an activity output is unused by downstream',
       'SQLite backend and crash-recovery evidence',
       'real claw-gov integration against host PEP',
       'shadow execution with zero side-effect proof',
