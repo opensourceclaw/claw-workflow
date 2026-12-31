@@ -13,7 +13,7 @@
 **r4 新增**: 论文 `2410.07869` 的实证依据与错误分类（见 §1.6）
 **r5 新增**: 综述 `2612.03811` 的量化定位（32 框架 × 30 标准）+ WorkflowArena 的编排价值证据 + **L2/L3 分层** + **30 项自评表**（见 §1.7–§1.9、§8.5）
 **r6 新增**: 第三轮评审 C1–C4 的四项 P0 契约修订（见 §0.4 与 §2A–§2D）
-**r7 新增**: **第四轮评审的 5 处修正 + U3 双轴模型 + U6 可信上下文 + G0 三段门槛 + E6 重设**（见 §0.5、§2B.6、§2E）
+**r7 新增**: **第四轮评审的 5 处修正 + U3 双轴模型 + U6 可信上下文 + G0 四段门槛 + E6 重设**（见 §0.5、§2B.6、§2E）
 
 ---
 
@@ -289,7 +289,9 @@ export type ActivityAttemptOutcome =
       reconciliationRef: string;
       reconciliationDeadline: string;
       responsiblePartyRef: string;
-      lastObservedExternalStateRef: string;
+      // r7 §2B.6.6：改为可选（首次超时可能无外部状态可观测）
+      lastObservationRef?: string;
+      noObservationReason?: string;
     };
 
 // ── 第 4 层：Run 的生命周期（11 状态，不变）
@@ -1627,6 +1629,10 @@ export interface ActivitySpec {
 }
 
 export interface WorkflowSpec {
+  // r7 说明（消除 r6 遗留的不一致）：Spec 保持 '0.3'；Profile/Plan/Binding 为 '0.4'。
+  // 兼容规则：Spec 0.3 可被 Profile/Plan 0.4 引用（只读，不改写 Spec）；
+  // Plan 0.4 的 content 内记录 specRef.hash，故 Spec 不必与 Plan 同步升版。
+  // 完整矩阵见 §12.3 待办（Edith G-12）。
   schemaVersion: '0.3';
   id: string;
   version: string;
@@ -1717,7 +1723,8 @@ export type ActivityAttemptOutcome =
       reconciliationRef: string;
       reconciliationDeadline: string;
       responsiblePartyRef: string;
-      lastObservedExternalStateRef: string };
+      lastObservationRef?: string;
+      noObservationReason?: string };
 
 // 第 4 层：Run 生命周期 — 11 状态（见下）
 // 第 5 层：违规事件（独立流，非状态）
@@ -2106,7 +2113,7 @@ export interface ActivityAttempt {
 
 ---
 
-## 12.3 G0 的三段门槛（第四轮评审给的结构）
+## 12.3 G0 的四段门槛：G0-A / G0-B / G0-C / G1（第四轮评审给的结构）
 
 **r6 的行动清单是一锅端。评审把它拆成三段，每段有独立出口。**
 
@@ -2119,7 +2126,7 @@ export interface ActivityAttempt {
 | 强制义务四源合成 | `composite` 完整（E19a–E19d） |
 | 状态分层 | 五层分离 + 合法转换表 |
 | 可信身份上下文 | 十个字段齐（§2C.6.2） |
-| 规则类型一致 | 全部 34 条 ERROR 可编译通过 |
+| 规则类型一致 | 全部 36 条 ERROR + 5 条 WARNING 可编译通过 |
 
 **通过后**：允许冻结 **MVP 内部契约**（不是公共 API）。
 
