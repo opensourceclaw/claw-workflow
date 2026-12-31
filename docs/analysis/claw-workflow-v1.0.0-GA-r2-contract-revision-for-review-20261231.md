@@ -10,6 +10,46 @@
 
 ---
 
+## 背景（若你是首次接触本项目）
+
+**claw-workflow** 是一个面向自主 Agent 的可组合工作流定义与执行控制框架（Composable Agentic Workflow Framework for Autonomous Agents）。
+
+它的核心主张：
+
+> **Flow orchestrates. Decision recommends. Governance authorizes. Runtime executes. Evidence verifies.**
+
+它**只**负责：`WorkflowSpec` 的定义、结构校验、过程不变量、迁移控制、引擎适配。
+
+它**不**负责：决策（`claw-decision`）、治理授权（`claw-gov`）、结果验证（`claw-eva` / `claw-verify`）、证据本体（Ledger）。
+
+### 要解决的现实问题
+
+DevClaw 当前的 9-stage / 27-substage 流程是**硬编码单值链**（`nextSubStage`）。
+
+实测（2026-12-10 审计）：
+
+> 声明的 stage 比系统能履约的多 **44%**；DEPLOY/OPERATE/OBSERVE 目录从未创建。
+
+**硬编码单值链无法表达「按任务形态选路径」**——rework / not-applicable / triage 等动态语义无处安放。
+
+项目负责人的原始诉求（2026-12-18）：
+
+> 大里程碑版本走 9 stages 全流程，**bug 修复、增量开发走简化流程**，并让 claw-decision 组件来进行决策和判断。
+
+### 评审历史
+
+| 轮次 | 结论 | 主要问题 |
+|---|---|---|
+| 第一轮 | Conditional Go | 六项 P0/P1：验证混淆、M1/X5 矛盾、回滚语义、缺 Profile、GA 范围过宽、学术空白叙事 |
+| **第二轮** | **Conditional Go** | **批准 G0 + 最小原型；三个 P0 契约需重写；四点 P1 语义需精确化** |
+| 第三轮（本文） | 待评审 | 验证 r2 的三个新契约 |
+
+**第二轮的关键判断**：
+
+> 新的主要风险已经从**定位与职责混乱**转移到**通用模型是否成立、语义是否精确、运行时边界是否可靠、GA 范围是否可控**。
+
+---
+
 ## 0. 一句话
 
 **第二轮说「模型是否成立」是最大风险。r2 重写了三个数据模型，其余内容基本未动。**
