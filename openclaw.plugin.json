@@ -1,21 +1,26 @@
 {
   "id": "claw-workflow",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "kind": "engineering",
   "name": "Claw Workflow",
-  "description": "Shared trusted-workflow kernel for the Claw family. Planning stage: documentation only, delivery shape not yet decided.",
+  "description": "Shared trusted-workflow kernel for the Claw family: spec/profile compilation, obligation preservation (K-1), fulfillment coverage (K-2), safe profile transformation (K-3), deterministic plan hashing. F1 kernel MVP implemented; formal acceptance deferred. Not yet an executable workflow engine — no SQLite backend, no shadow execution, no real claw-gov integration.",
   "configSchema": {
     "type": "object",
     "properties": {
       "profile": {
         "type": "string",
-        "description": "Placeholder profile selector. Present so devclaw init's build stage has a configSchema to validate; it has no behaviour yet."
+        "description": "Default WorkflowProfile id to compile with. Consumed by the caller; the kernel itself does not select a profile."
+      },
+      "compilerVersion": {
+        "type": "string",
+        "description": "Expected COMPILER_VERSION. When set, compilation refuses if the running compiler version differs, so a plan cannot be produced by an unexpected compiler."
       }
-    }
+    },
+    "additionalProperties": false
   },
   "activation": {
     "type": "path",
-    "entry": "dist/index.js"
+    "entry": "src/index.ts"
   },
   "license": "UNLICENSED"
 }
