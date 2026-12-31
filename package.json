@@ -2,7 +2,7 @@
   "name": "claw-workflow",
   "version": "0.1.0",
   "private": true,
-  "description": "Claw Workflow — the shared trusted-workflow kernel for the Claw family. F1: spec/profile compilation, K-1/K-2/K-3 validation, deterministic plan hashing.",
+  "description": "Claw Workflow \u2014 the shared trusted-workflow kernel for the Claw family. F1: spec/profile compilation, K-1/K-2/K-3 validation, deterministic plan hashing.",
   "type": "module",
   "license": "UNLICENSED",
   "repository": {
@@ -11,7 +11,7 @@
   },
   "main": "dist/index.js",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test \"tests/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

@@ -45,15 +45,16 @@ K-1 义务保持 · K-2 履行覆盖 · K-3 安全剖面变换
 | K-1 / K-2 / K-3 | ✅ |
 | 确定性 Hash（RFC 8785 子集） | ✅ |
 | 结构规则 E1 / E6a / E6c / E21 / E22 / E35 | ✅ |
-| 测试 | **19 个通过，0 失败** |
+| 测试 | **30 个通过，0 失败** |
+| **F2 端口契约**（WorkflowPersistencePort + 内存实现） | ✅ CAS / 原子性 / 恢复分类 |
 
-**尚未开始**：F2（Graph 持久化）、F3（DevClaw Shadow）、F4（第二领域）。
+**尚未开始**：F2 的 SQLite 后端（等 claw-graph 扩展）、F3（DevClaw Shadow）、F4（第二领域）。
 **未实现**：E16–E18（classification）、E24/E29/E30–E36（运行时规则）、claw-gov 真实对接。
 
 ## 运行
 
 ```bash
-npm test        # 19 个测试
+npm test        # 30 个测试
 npm run typecheck   # tsc --noEmit（需 ../devclaw/node_modules/.bin/tsc 或全局 tsc）
 ```
 
