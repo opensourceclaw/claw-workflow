@@ -108,10 +108,45 @@
 
 ---
 
-## 5. 需要决策的三件事（交给 Peter / ChatGPT）
+## 5. 三项决策（Peter 已裁定）
 
-| # | 决策 | 选项 |
-|---|---|---|
-| **DEC-1** | claw-obs 的 Trace 缺口 | A 扩展 obs（10+ 事件 + Trace Context）／B F3 降级为 runId 单键／C kernel 自做 Trace Context |
-| **DEC-2** | claw-graph 节点类型 | A 扩展 `NODE_TYPES`／B 复用 `task`+attrs／C 自己实现持久化 |
-| **DEC-3** | 「44%」的替代表述 | 建议：**「9 个 stage 中 4 个有分派路径；operate/observe/govern 的 inbox 有壳无电」** |
+### 5.1 DEC-1：claw-obs 的 Trace 缺口 → **采纳 A**
+
+**决定：扩展 claw-obs，补 10+ 事件类型与 Trace Context。**
+
+**这不是 claw-workflow 的工作，但它是 F3 的前置条件。**
+
+| 项 | 内容 |
+|---|---|
+| 谁做 | **claw-obs 仓库**（不是 claw-workflow） |
+| 依赖 | F0 已核实 obs 现状（11 工具 / 2 事件类型 / 无 Trace Context） |
+| 对 F3 的影响 | **obs 扩展是 F3 的硬前置**，否则「跨组件 Trace 关联」不成立 |
+| 需要的新 ADR | **FAM-007 的 obs 侧实现清单**（12 种 eventType + traceId/spanId/parentSpanId + effectivePlanHash/activityId/attemptId） |
+| 风险 | obs 是 TS 直消费（`main` 指向 `.ts`），扩展时要保证 cog/rl 等现有消费者不破 |
+
+**⇒ 记录为 F3 的前置依赖 F3-PRE-1。**
+
+### 5.2 DEC-2：claw-graph 节点类型 → **采纳 A**
+
+**决定：扩展 `NODE_TYPES`，新增 workflow 相关节点类型。**
+
+| 项 | 内容 |
+|---|---|
+| 谁做 | **claw-graph 仓库**（不是 claw-workflow） |
+| 需要新增 | `workflow_run` / `activity` / `activity_attempt`（至少三个） |
+| 侵入性 | **修改 `src/model.ts:24` 的 `NODE_TYPES` + `NodeTypeSchemas` + `PREDICATE_DEFS`** |
+| 需要的新 ADR | **FAM-003 的扩展清单**：新节点类型、schema、允许的谓词（边类型） |
+| 兼容风险 | graph v0.17.0 的 `Community` / `evolution` / `evidence` 等模块可能假设只有三种类型 |
+
+**⇒ 记录为 F2 的前置依赖 F2-PRE-1。**
+
+**⚠️ 但注意**：DEC-2 的 A 选项意味着**直接改 claw-graph**。这与「不侵入」的原则有张力。
+
+**必须同时满足的条件**（否则退回 B）：
+1. 新节点类型不与现有三类型冲突
+2. 现有测试全绿
+3. 用 `attrs` + TypeBox schema 校验，不绕过 gate
+
+### 5.3 DEC-3：「44%」的替代表述 → 待继续核查后定稿
+
+**见 §6 的精确重算。**
