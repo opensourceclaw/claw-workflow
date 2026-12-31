@@ -1,0 +1,147 @@
+/**
+ * F1 类型定义 — 定义层（What）
+ *
+ * 对应计划 §2.2 第 1 层：WorkflowSpec / WorkflowProfile / EffectiveWorkflowPlan
+ */
+
+/** 活动的执行方式。用于能力判定，不用于"是否 LLM"判定（E6 重设）。 */
+export type ExecutorKind = 'llm_agent' | 'deterministic';
+
+/** 活动声明的效果性质。K-3/E6c 用它判断声明与能力是否矛盾。 */
+export type EffectKind =
+  | 'pure_computation'
+  | 'workspace_write'
+  | 'external_side_effect';
+
+/**
+ * 活动的实际能力。E6a/E6c 的判据。
+ *
+ * 关键：这些字段必须显式声明（Karen CT-5 —— 省略 capability 块
+ * 会让 E6a/E6c 静默失效，所以 ActivitySpec.capabilities 对
+ * external_side_effect 是必填的）。
+ */
+export interface ActivityCapabilities {
+  canWriteFilesystem: boolean;
+  canAccessNetwork: boolean;
+  canInvokeExternalTools: boolean;
+  canModifyRepo: boolean;
+  canDeploy: boolean;
+}
+
+export interface ActivitySpec {
+  id: string;
+  executor: ExecutorKind;
+  effectKind: EffectKind;
+  /** external_side_effect 必填；其余可选（见 validate/rules E6a）。 */
+  capabilities?: ActivityCapabilities;
+  /**
+   * 核对配置（E35）：外部副作用必须声明如何核对。
+   * 静态可校验的部分；运行时的 reconciliationInstance 不在此。
+   */
+  reconciliationConfig?: ReconciliationConfig;
+}
+
+export interface ReconciliationConfig {
+  requiresReconciliation: boolean;
+  reconciliationStrategyRef: string;
+  maxObservationWindow: string;
+  escalationPolicyRef: string;
+}
+
+export interface TransitionSpec {
+  from: string;
+  to: string;
+}
+
+export interface WorkflowLimits {
+  /** 循环上界。路径枚举的深度剪枝依据（F0 发现：这是它的唯一用途）。 */
+  maxTransitions: number;
+}
+
+export interface WorkflowSpec {
+  schemaVersion: '0.1.0';
+  id: string;
+  version: string;
+  activities: ActivitySpec[];
+  transitions: TransitionSpec[];
+  entry: string;
+  exit: string[];
+  limits: WorkflowLimits;
+  /**
+   * spec 级强制义务（K-1 的 spec 源）。
+   * 第四轮指出我漏了这一源：composite 必须是四源并集。
+   */
+  obligations?: Obligation[];
+  /** 无 decision advice 时使用（FT-5：由 spec 显式声明，不由 kernel 猜"最保守"）。 */
+  defaultProfileId?: string;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 义务（K-1/K-2/K-3 的载体）
+// ─────────────────────────────────────────────────────────────
+
+export type ObligationKind =
+  | 'authorization_required'
+  | 'minimum_acceptance'
+  | 'evidence_continuity'
+  | 'independent_verification';
+
+export type ObligationSource = 'spec' | 'host' | 'regulatory' | 'profile_additional';
+
+/**
+ * 谓词引用。ChatGPT Q1 的裁定：F1 不造通用 Predicate DSL，
+ * 用具名、版本固定、可注册的引用。
+ *
+ * phase='runtime' 的谓词在编译期不可判定 —— 必须转为运行时强制，
+ * 且不得视为"已满足"（fail closed）。
+ */
+export interface PredicateRef {
+  id: string;
+  version: string;
+  phase: 'compile' | 'runtime';
+}
+
+/** 义务必须在何时已被履行（ChatGPT 补充的概念，我原先没有）。 */
+export type EnforcementPoint =
+  | { kind: 'before_activity'; activityId: string }
+  | { kind: 'before_run_success' };
+
+export type EvidenceKind = 'artifact' | 'trace' | 'approval' | 'metric';
+
+export interface EvidenceRequirement {
+  kind: EvidenceKind;
+  /** 证据校验器引用；不可解析即校验失败（L-2 同类）。 */
+  validatorRef: string;
+}
+
+/**
+ * 一条获准的履行方案。
+ *
+ * Q1 裁定：同一义务的多个方案之间是 OR；方案内 allOfActivities 之间是 AND。
+ */
+export interface FulfillmentAlternative {
+  id: string;
+  /** 该方案要求必须出现的活动（AND）。空数组 = 零活动履行，见下方说明。 */
+  allOfActivities: string[];
+  orderConstraints?: Array<{ before: string; after: string }>;
+  /** 该方案成立的前置条件。compile 相位可判；runtime 相位转运行时强制。 */
+  guardRef?: PredicateRef;
+  evidenceRequirements: EvidenceRequirement[];
+  /**
+   * 方案注册引用（Q1 裁定：取消"是否原始"决定获批的设计，
+   * 原始与替代都需版本化注册记录）。
+   */
+  registrationRef: string;
+}
+
+export interface Obligation {
+  id: string;
+  kind: ObligationKind;
+  source: ObligationSource;
+  basisRef: string;
+  /** 义务对哪些活动适用。缺省 = 全部可达活动。 */
+  applicabilityRef?: PredicateRef;
+  enforcementPoint: EnforcementPoint;
+  /** OR：任一方案满足即可。 */
+  anyOf: FulfillmentAlternative[];
+}

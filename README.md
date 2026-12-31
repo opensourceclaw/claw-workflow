@@ -1,67 +1,81 @@
 # claw-workflow
 
-> 可信工作流共享内核 — 谁在什么权限下做了什么，怎么证明
+**Claw Family 的 Embedded Workflow Kernel** — 共享、轻量、受治理的 workflow 语义与控制层。
 
-Claw 家族的共享可信内核：**类型化追加事件账本 + sole-writer 注册表 + 门禁原语 + 回执契约 + 证据打包**。供 devclaw（软件工程）、workclaw（执行落地）、orgclaw（经营与管理）三个项目消费，使三者的过程证据讲同一种语言。
+> **Flow orchestrates. Decision recommends. Governance authorizes. Runtime executes. Evidence verifies.**
 
-## 状态
+## 这不是什么
 
-**v0.1 规划中**（2026-09-24 立项，Peter 批准；实现随 WorkClaw v0.2 启动）。
+- ❌ 不是与 LangGraph / Temporal 竞争的通用工作流平台
+- ❌ 不是 agent runtime（那是 OpenClaw / Pi）
+- ❌ 不是治理引擎（那是 claw-gov）
+- ❌ 不是可观测性平台（那是 claw-obs）
+- ❌ 不是评估系统（那是 claw-eva）
+- ❌ 不是权威 Ledger
 
-## 范围（v0.1）
+## 这是什么
 
-| 入内核 | 不入内核（各域自留） |
+一个**编译 + 校验**层：
+
+```
+WorkflowSpec + WorkflowProfile
+        ↓  compile
+EffectiveWorkflowPlan (content + contentHash)
+        ↓  validate
+K-1 义务保持 · K-2 履行覆盖 · K-3 安全剖面变换
+```
+
+**全部承诺是一条不变量，拆成三条规则：**
+
+> **Mandatory Obligations Are Invariant; Fulfillment Paths May Vary Under Approved Rules.**
+
+| 规则 | 含义 |
 |---|---|
-| 类型化追加事件账本（append-only，不可回补） | 领域事件类型表（SE/执行/组织各自声明） |
-| sole-writer 校验机制 + **注册表接口**（各域声明自己的写者矩阵） | PTB 等领域度量公式 |
-| fail-closed 门禁原语（声明→查匹配→拦截） | 合规模板、流水线阶段语义 |
-| 回执契约（frontmatter 内嵌事件 + criteria[]） | 领域角色名（经别名桥映射） |
-| 证据打包（bundle 投影只读） | |
+| **K-1** Obligation Preservation | 有效计划保留所有本次适用的义务；Profile 只能增加，不能删除或降低 |
+| **K-2** Fulfillment Coverage | **每一条**允许的完成路径都必须有可验证的履行方式。义务与单个活动不必一一对应 |
+| **K-3** Safe Profile Transformation | 裁剪只有在不破坏授权/验收/证据/风险升级时才合法；无法证明等价则 Fail Closed |
 
-**字节祖先**: devclaw `devclaw_plugin/src/audit/ledger_events.ts`（282 行零依赖纯核心，SELF-CONTAINED 设计）。v0.1 = 移植该核心 + 抽象注册表接口，双侧漂移锁声明血缘。**devclaw 不回切**——待 claw-workflow 在两个真实消费方稳定后再议。
+## 当前状态：F1 / Kernel MVP
 
-## 消费方
+| 项 | 状态 |
+|---|---|
+| TypeScript 工具链 | ✅ Node 24 原生跑 TS，零依赖 |
+| 定义层（Spec / Profile / Plan） | ✅ |
+| 编译器（含裁剪缝合） | ✅ |
+| K-1 / K-2 / K-3 | ✅ |
+| 确定性 Hash（RFC 8785 子集） | ✅ |
+| 结构规则 E1 / E6a / E6c / E21 / E22 / E35 | ✅ |
+| 测试 | **19 个通过，0 失败** |
 
-| 项目 | 领域语法示例 | 状态 |
-|---|---|---|
-| [devclaw](../devclaw) | mutation-run / acceptance-run / TestAgent… | 独立运行（血缘声明） |
-| [workclaw](../workclaw) | 指令落地完整性事件、执行写者矩阵 | v0.2 首个消费方 |
-| [orgclaw](../orgclaw) | 组织健康事件、管理层写者矩阵 | 二期 |
+**尚未开始**：F2（Graph 持久化）、F3（DevClaw Shadow）、F4（第二领域）。
+**未实现**：E16–E18（classification）、E24/E29/E30–E36（运行时规则）、claw-gov 真实对接。
 
-## 工件
+## 运行
 
-- [v0.1 计划](docs/roadmaps/2026-09-24-claw-workflow-v0.1-plan.md)
-- [双体架构 §4.5（立项依据）](../workclaw/docs/roadmaps/2026-09-24-dual-claw-architecture.md)
+```bash
+npm test        # 19 个测试
+npm run typecheck   # tsc --noEmit（需 ../devclaw/node_modules/.bin/tsc 或全局 tsc）
+```
 
----
+不需要 `npm install` —— Node 24 原生剥离类型，实测零依赖。
 
-*Part of the Claw family · 2026-09-24 立项*
+## 关键文档
 
-## Feasibility & Positioning (2026-10-25)
+| 文档 | 内容 |
+|---|---|
+| `docs/plans/claw-workflow-family-kernel-plan-v2-20261231.md` | v2 计划（F0–F4 阶梯） |
+| `docs/design/f0-facts-20261231.md` | F0 事实核查（obs/graph/DevClaw） |
+| `docs/design/f0-component-matrix-and-authority-20261231.md` | 组件矩阵 + 权威数据责任表 |
+| `docs/design/k2-minimal-counterexample-20261231.md` | K-2 路径覆盖反例设计 |
 
-Feasibility analysis against the 2026 agentic-workflow landscape:
-`docs/feasibility/2026-10-25-claw-flow-feasibility-analysis.md`（文件名保留历史名 `claw-flow`，是 2026-10-25 原稿；项目在 2026-12 更名为 `claw-workflow`）.
+## F0 推翻的三个假设
 
-TL;DR: viable as an **embeddable agent-audit primitives library** (ledger / gates /
-receipts). Orchestration is a red ocean (LangGraph / MAF / OpenAI SDK) — non-goal by
-design. Durable execution is commoditized (T2a adapter). Trust layer demand is
-validated by market + regulation, but incumbents are platforms; no one ships
-in-process audit primitives. Engineering start remains trigger-gated on a real
-second consumer (WorkClaw v0.2, or sciclaw/orgclaw); until then byte-ancestor
-drift locks against devclaw stay the only active maintenance.
+| 假设 | 实际 |
+|---|---|
+| claw-obs 能做 Trace 关联 | **只有 2 种事件类型**（stall/budget），无 Trace Context |
+| claw-graph 可直接当持久化底座 | **有事务、无 CAS**；节点类型只有 3 种 |
+| DevClaw 有 5 个 stage 在生产 | **9 个都有 adapter，6 个有 agent**；3 个有投递无消费 |
 
-## Status
+## 许可
 
-**Planning — not implemented.** `src/` is scaffolded but empty; the repository
-holds the v0.1 plan, the v0.1.0→v0.3.0 architecture roadmap and the standalone
-open-source launch plan under `docs/roadmaps/`.
-
-**Delivery shape undecided.** The feasibility analysis above points at an
-embeddable agent-audit primitives library, not a service or a plugin — but that
-is a lean, not a decision. `package.json` and `openclaw.plugin.json` exist
-because `devclaw init` requires a package manifest and a config schema to run
-its build stage. `src/index.js` is an explicit placeholder whose `describe()`
-returns `status: "planning-not-implemented"`. Revisit the manifest once the
-architecture roadmap is settled.
-
-Engineering start remains trigger-gated on a real second consumer.
+UNLICENSED — 内部项目。
