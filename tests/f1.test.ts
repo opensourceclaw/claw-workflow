@@ -870,6 +870,107 @@ describe('P0 K-2 路径完整性', () => {
       '截断不等于没有路径 —— 混同会掩盖真实原因',
     );
   });
+
+  it('循环图：路径是无限的，必须靠上界报告截断而不是静默通过（复验 Task 2 #4）', () => {
+    // 真实环：RETRY → TEST → RETRY。契约允许环（否则 maxTransitions 无意义）。
+    //
+    // 这是复验 Task 2 要求的第四条负向 fixture：路径覆盖的边界。
+    // 环图的允许路径数是无限的，任何「枚举完毕」的断言都是假的。
+    // 唯一诚实的做法是：受上界剪枝，并**报告自己是被剪枝的**。
+    const spec: WorkflowSpec = {
+      schemaVersion: '0.1.0',
+      id: 'cyclic-spec',
+      version: '1.0.0',
+      activities: [
+        { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
+        { id: 'TEST', executor: 'deterministic', effectKind: 'pure_computation' },
+        { id: 'RETRY', executor: 'deterministic', effectKind: 'pure_computation' },
+        { id: 'RELEASE', executor: 'deterministic', effectKind: 'pure_computation' },
+      ],
+      transitions: [
+        { from: 'START', to: 'TEST' },
+        { from: 'TEST', to: 'RETRY' },
+        { from: 'RETRY', to: 'TEST' }, // ← 环
+        { from: 'RETRY', to: 'RELEASE' },
+      ],
+      entry: 'START',
+      exit: ['RELEASE'],
+      limits: { maxTransitions: 3 }, // 比到 RELEASE 的最短路径还紧，强制截断
+      obligations: [],
+    };
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      specRef: { id: 'cyclic-spec', version: '1.0.0' },
+    };
+    const result = validateAndCompile({ spec, profile });
+
+    // 环必然导致剪枝 → 必须报告截断，不得声称已穷举。
+    assert.equal(result.ok, false, '环图在上界内不可能被完整枚举');
+    assert.ok(
+      result.violations.some((v) => v.code === 'PATH_ENUMERATION_TRUNCATED'),
+      `期望 PATH_ENUMERATION_TRUNCATED，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('循环图中的节点不得被当成「1:1 可缝」——环边的两侧都是被裁节点', () => {
+    // 环里的节点天然有多条入边/出边关系；即便它恰好满足 1 入 1 出，
+    // 缝合也会改变环的存在性（把「可重试」变成「一次性」）。
+    const spec: WorkflowSpec = {
+      schemaVersion: '0.1.0',
+      id: 'cyclic-trim-spec',
+      version: '1.0.0',
+      activities: [
+        { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
+        {
+          id: 'RETRY',
+          executor: 'deterministic',
+          effectKind: 'pure_computation',
+          bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:RETRY@1' },
+        },
+        { id: 'RELEASE', executor: 'deterministic', effectKind: 'pure_computation' },
+      ],
+      transitions: [
+        { from: 'START', to: 'RETRY' },
+        { from: 'RETRY', to: 'RELEASE' },
+        { from: 'RELEASE', to: 'RETRY' }, // ← 回到被裁节点的环边
+      ],
+      entry: 'START',
+      exit: ['RELEASE'],
+      limits: { maxTransitions: 10 },
+      obligations: [],
+    };
+    const registry = new InMemoryBypassRegistry();
+    registry.register({
+      registrationRef: 'noop:RETRY@1',
+      activityId: 'RETRY',
+      kind: 'transparent_noop',
+      consumedOutputRefs: [],
+      requiredStateEffects: [],
+      guardDependencies: [],
+      contractVersion: '1.0.0',
+      verifiedAt: '2026-12-31T00:00:00Z',
+      verifiedBy: 'fixture',
+    });
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      specRef: { id: 'cyclic-trim-spec', version: '1.0.0' },
+      disposition: [
+        {
+          activityId: 'RETRY',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:no-retry@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    // RETRY 有 2 条入边（START、RELEASE）→ 不是 1:1 → 必须拒绝
+    assert.equal(result.ok, false, '环里的节点不得被当作 1:1 可缝');
+    assert.ok(
+      result.violations.some((v) => v.code === 'UNSAFE_TRIM_UNTILIABLE'),
+      `期望 UNSAFE_TRIM_UNTILIABLE，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
 });
 
 // ─────────────────────────────────────────────────────────────
