@@ -128,7 +128,7 @@
 | Friday | `inbox/inbox-results/receipt-friday-claw-workflow-v100-implementability-20261231.md` | ✅ **已交（8 项条件）** |
 | Karen | `inbox/inbox-results/receipt-karen-claw-workflow-v100-testability-20261231.md` | ⏳ 待触发 |
 | Edith | `inbox/inbox-results/receipt-edith-claw-workflow-v100-release-20261231.md` | ⏳ 待触发 |
-| Vision | `inbox/inbox-design-review/receipt-vision-claw-workflow-v100-coherence-20261231.md` | ⏳ 待触发 |
+| Vision | **口语回执**（经 `~/.pi/agent` 会话，15:28；未写文件） | ✅ **已交（5 项发现 + 1 项我认为有误的建议）** |
 | ChatGPT | `docs/analysis/claw-workflow-v1.0.0-GA-final-joint-review-external-opinion-2026-12-31.md` | ✅ **已交（先做探针）** |
 
 **⇒ 缺任何一份，不进入 Step 2。**
@@ -178,6 +178,77 @@
 | 1 | 42.2% 是「最薄弱的一环」 | **35.9% 更低**；且我们不做 Resource Monitoring，**不应宣称补可观测性缺口** |
 | 2 | G0-0 探针是为了检验「手写 spec 是否比 LangGraph 清楚」 | **这个理由不够**——编译器的价值在「阻止非法裁剪、保持义务、生成确定性计划」，不在 DSL 简洁性 |
 | 3 | G0-A 出口 = 36 条规则可编译 | **不应以实现全部 36 条规则作为 G0 前置条件** |
+
+### Step 1.6 Vision 的评审（口语回执，需补落盘）
+
+**Verdict: ACCEPT WITH CONDITIONS**
+
+**它最好的一句话**：
+
+> 设计没有变成「各长各的缝合怪」——六个补丁之间有明确的因果关系。但它们也没有像有机体一样融为一体。
+> **更像一件修补了六次的厚大衣，针脚可见但结构未变。**
+
+**它的判断：是自洽的设计，不是补丁叠加。** 每轮改动都有明确触发器。
+
+#### 它找到的三处「大家都知道但没写」
+
+| # | 空白 | 严重度 | 我的看法 |
+|---|---|---|---|
+| **N-1** | **谁来维护 36 条规则？** 新增 E37 谁批？ | 🔴 HIGH | **成立且最要紧**。若不定，r7 就是最后一个能改规则的版本 |
+| **N-2** | **Profile 的 schema 由谁写第一个？** 谁当第一个宿主？ | 🟡 MED | 成立。与 ChatGPT 的「先做探针」呼应 |
+| **N-3** | **`contentHash` 存在哪？** 内存/文件/Ledger？ | 🟡 MED | 成立。Friday 也问了 OmissionRecord 的存储 |
+
+#### 它对 L2 定位的建议（我认为比我的说法好）
+
+> **claw-workflow 不是一个通用框架。** 它是一个针对 AI Agent Workflow 治理的**可观测审计层**——专注于两个强项（可观测性 + 可审计性），**不声称覆盖其余 23 项标准**。
+
+**⇒ 这比「我们覆盖 23%」诚实，也更准确。**
+
+#### ⚠️ 但它的一条建议，我认为是错的，不采纳
+
+**Vision 的提议**：
+
+> `requiredInvariants`（只能追加）vs `OMITTED_BY_PROFILE`（允许跳过）冲突时：
+> **profile override wins（PRIORITY: PROFILE > INVARIANT）**
+
+**我不采纳，理由**：
+
+| # | 理由 |
+|---|---|
+| 1 | **这会让不变量变成建议**。`requiredInvariants` 的定义就是「不能因裁剪而放松」；若 PROFILE 能赢，它就只是注释 |
+| 2 | **直接推翻本项目价值**。claw-workflow 的定位是「Governance-Preserving」——治理在裁剪时仍然成立。PROFILE > INVARIANT 等于「裁剪可以破坏治理」 |
+| 3 | **与已有规则冲突**。E11 已写明「Profile 裁剪不得删除 REQUIRED 活动」，即 REQUIRED 不可删；Vision 的提议与之矛盾 |
+| 4 | **与第四轮评审冲突**。第四轮说「检查每条实际允许路径是否满足必要前置条件」——若 PROFILE 赢，这条检查无意义 |
+
+**但它指出的缺口是真的，只是修法不同**。真正的缺口有两个：
+
+**缺口 A（E11 不够严）**：E11 只说「不得删除 REQUIRED 活动」，**没说 `NOT_APPLICABLE` 是否也算删除**。一个 REQUIRED 活动被标为 `NOT_APPLICABLE` 时，E11 不触发。
+
+**缺口 B（E11 覆盖不到）**：一个 **OPTIONAL 活动，但携带强制义务**。Profile 合法地把它标为 `OMITTED_BY_PROFILE`，义务就消失了。
+
+**⇒ 正确的修法是（我的提议，请 Peter 与 Vision 复核）**：
+
+| # | 新规则 |
+|---|---|
+| **E11′** | **`REQUIRED` 活动不得被标为 `NOT_APPLICABLE` 或 `OMITTED_BY_PROFILE`**（E11 扩展到两种态） |
+| **E37** | **任何携带 `mandatoryObligation` 的活动**（无论 REQUIRED/OPTIONAL）**不得被裁剪**；若确需裁剪，必须先由宿主撤销该义务（走批准流程），而不是由 Profile 悄悄带走 |
+
+**⇒ 方向是「不变量赢」不是「Profile 赢」。** 这与 E19b「只能追加」一致。
+
+#### 它对 L6 的建议（与 Friday 冲突）
+
+> **进 G0-A 写代码。** 现在的设计已经足够指导实施了。
+
+**与 Friday 的「8 项阻塞条件必须在 G0-A 之前改」直接冲突。**
+
+**按汇总规则 §3.3**：**Friday 对「写不出来」有否决权，Vision 只有建议权。**
+
+**⇒ Friday 赢。** 但两者可以同时满足：
+1. 先花 0.5–1 天修 Friday 的 8 项条件（Vision 说的「细节修补」正是这件事）
+2. 然后进 G0-0 探针（ChatGPT + 我 + Edith 的关切）
+3. 再进 G0-A
+
+**Vision 的核心诉求「停止写更多设计文档」是对的，我完全同意。**
 
 ### Step 2：分类归档
 
