@@ -182,3 +182,35 @@ export interface ActivityAttempt {
   /** 该尝试产生的证据引用（形状见 §3.5 EvidenceRef）。 */
   evidenceRefs: readonly string[];
 }
+
+/**
+ * 向评估方发起求值的**请求**（kernel 拥有的类型）。
+ *
+ * ⚠️ 这是最终复验 §7 的更正：我原先由「不能冒用 eva 的 `EvaluationResult`」
+ * 错误地推出「EvaluationHandoff 不存在也不该存在」。
+ *
+ * 正确的边界是三分：
+ *   - **结果** `EvaluationResult` —— eva 拥有，kernel 不复制、不映射、不扩展
+ *   - **请求** `WorkflowEvaluationRequest`（本类型） —— kernel 拥有
+ *   - 含糊的「EvaluationHandoff」 —— 这个名字不成立，它没区分请求与结果
+ *
+ * 即：「不能产出 eva 的结果」≠「不能向 eva 发起请求」。
+ *
+ * 本类型**不宣称**自己是评估结果，也不进 eva 的封闭 `source` 枚举。
+ * 具体转换交给 `src/adapters/eva/`。
+ */
+export interface WorkflowEvaluationRequest {
+  runId: string;
+  /** 冻结的有效计划指纹 —— 评估必须对着同一个 plan，不能对着「最新版」。 */
+  effectivePlanHash: string;
+  activityAttempts: readonly ActivityAttempt[];
+  /** 与 attempt 关联或独立的证据引用（形状见计划 §3.5）。 */
+  evidenceRefs: readonly string[];
+  /**
+   * 尚未确定结果的操作引用（UNKNOWN_OUTCOME 之类）。
+   *
+   * 显式列出它们，是为了让评估方知道「有哪些事实还不确定」，
+   * 而不是让 kernel 用默认值把它们当成完成。
+   */
+  unresolvedOperationRefs: readonly string[];
+}

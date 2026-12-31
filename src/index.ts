@@ -118,6 +118,7 @@ export type {
   WorkflowCommand,
   WorkflowDomainEvent,
   WorkflowPersistencePort,
+  WorkflowEvaluationRequest,
   WorkflowRunSnapshot,
   WorkflowRunState,
 } from './state/types.ts';
