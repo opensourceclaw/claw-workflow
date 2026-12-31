@@ -105,6 +105,9 @@ export function validateAndCompile(input: CompileInput): ValidateAndCompileResul
     omissions: compiled.plan.content.omissions,
     stitchFailures: compiled.stitchFailures,
     declaredRequiredIds,
+    ...(input.bypassAuthority !== undefined
+      ? { bypassAuthority: input.bypassAuthority }
+      : {}),
   });
   violations.push(...k3.violations);
 

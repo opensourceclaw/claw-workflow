@@ -13,9 +13,6 @@
     "lib": [
       "ES2023"
     ],
-    "typeRoots": [
-      "../devclaw/node_modules/@types"
-    ],
     "types": [
       "node"
     ]
@@ -23,5 +20,8 @@
   "include": [
     "src/**/*.ts",
     "tests/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
   ]
 }

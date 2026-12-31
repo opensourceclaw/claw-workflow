@@ -14,10 +14,23 @@ import { describe, it } from 'node:test';
 
 import { canonicalize, hashContent } from '../src/compile/canonical.ts';
 import { composeObligations } from '../src/compile/compile.ts';
-import { InMemoryBypassRegistry } from '../src/compile/bypass.ts';
+import {
+  BYPASS_REWRITE_RULE_ID,
+  BYPASS_REWRITE_RULE_VERSION,
+  InMemoryBypassRegistry,
+  activitySpecDigest,
+} from '../src/compile/bypass.ts';
+import type { BypassAuthority } from '../src/compile/bypass.ts';
 import { enumeratePaths } from '../src/compile/paths.ts';
 import { validateAndCompile } from '../src/validate/index.ts';
-import type { ActivityCapabilities, Obligation, WorkflowSpec } from '../src/types/spec.ts';
+import { checkK3 } from '../src/validate/k3.ts';
+import type {
+  ActivityCapabilities,
+  ActivitySpec,
+  Obligation,
+  VerifiedNoOpRegistration,
+  WorkflowSpec,
+} from '../src/types/spec.ts';
 import type { WorkflowProfile } from '../src/types/profile.ts';
 
 // ─────────────────────────────────────────────────────────────
@@ -35,28 +48,44 @@ function caps(over: Partial<ActivityCapabilities> = {}): ActivityCapabilities {
   };
 }
 
+/** 测试用的可信签发方（宿主声明）。 */
+const TRUSTED_ISSUER = 'host:peter';
+
 /**
- * 给一个活动发一张「已核验的透明 No-op」注册。
+ * 给一个活动发一张「已核验的透明 No-op」注册，并包成 BypassAuthority。
  *
  * 复验 P0-1 之后，没有注册的纯计算节点**一律不许缝合**。
  * 需要「可缝合」的正例必须显式带上这个。
+ *
+ * ⚠️ 注意 `specDigest` 必须来自**真正的活动定义** —— 这正是
+ * 「过期注册」的拦截点（最终复验 T1）。所以这个 helper
+ * 收的是 activity 对象本身，不是 id 字符串。
  */
-function noOpRegistry(activityId: string, registrationRef = `noop:${activityId}@1`) {
+function noOpAuthority(
+  activity: ActivitySpec,
+  over: Partial<VerifiedNoOpRegistration> = {},
+): BypassAuthority {
+  const registrationRef = `noop:${activity.id}@1`;
   const registry = new InMemoryBypassRegistry();
   registry.register({
     registrationRef,
-    activityId,
+    activityId: activity.id,
     kind: 'transparent_noop',
     consumedOutputRefs: [],
     requiredStateEffects: [],
     guardDependencies: [],
+    specDigest: activitySpecDigest(activity),
+    rewriteRuleId: BYPASS_REWRITE_RULE_ID,
+    rewriteRuleVersion: BYPASS_REWRITE_RULE_VERSION,
+    verificationEvidenceRef: `evidence:review/${activity.id}@1`,
+    issuerRef: TRUSTED_ISSUER,
     contractVersion: '1.0.0',
     verifiedAt: '2026-12-31T00:00:00Z',
     verifiedBy: 'fixture',
+    ...over,
   });
-  return { registry, registrationRef };
+  return { registry, trustedIssuers: new Set([TRUSTED_ISSUER]) };
 }
-
 function acceptanceObligation(): Obligation {
   return {
     id: 'OBL-ACCEPTANCE',
@@ -266,14 +295,15 @@ describe('K-3 裁剪安全', () => {
 
   it('裁掉不承载义务的活动（有已核验 No-op 注册）→ 允许', () => {
     const spec = baseSpec(false);
-    const { registry, registrationRef } = noOpRegistry('LINT');
     // 加一个不参与任何义务的可选活动
-    spec.activities.push({
+    const lint: ActivitySpec = {
       id: 'LINT',
       executor: 'deterministic',
       effectKind: 'pure_computation',
-      bypassContract: { kind: 'transparent_noop', registrationRef },
-    });
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:LINT@1' },
+    };
+    spec.activities.push(lint);
+    const authority = noOpAuthority(lint);
     spec.transitions = [
       { from: 'START', to: 'LINT' },
       { from: 'LINT', to: 'IMPLEMENT' },
@@ -292,7 +322,7 @@ describe('K-3 裁剪安全', () => {
         },
       ],
     };
-    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    const result = validateAndCompile({ spec, profile, bypassAuthority: authority });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   });
 
@@ -324,8 +354,8 @@ describe('K-3 裁剪安全', () => {
     const result = validateAndCompile({ spec, profile });
     assert.equal(result.ok, false);
     assert.ok(
-      result.violations.some((v) => v.code === 'NO_BYPASS_REGISTRY'),
-      `期望 NO_BYPASS_REGISTRY，实际：${JSON.stringify(result.violations)}`,
+      result.violations.some((v) => v.code === 'NO_BYPASS_AUTHORITY'),
+      `期望 NO_BYPASS_AUTHORITY，实际：${JSON.stringify(result.violations)}`,
     );
   });
 });
@@ -499,14 +529,15 @@ describe('P0 缝合语义保持', () => {
 
   it('裁掉单入单出的纯计算节点（有已核验 No-op 注册）→ 允许', () => {
     const spec = baseSpec(false);
-    const { registry, registrationRef } = noOpRegistry('LINT');
     // 在 START 和 IMPLEMENT 之间插入 LINT（1 入 1 出，纯计算）
-    spec.activities.push({
+    const lint: ActivitySpec = {
       id: 'LINT',
       executor: 'deterministic',
       effectKind: 'pure_computation',
-      bypassContract: { kind: 'transparent_noop', registrationRef },
-    });
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:LINT@1' },
+    };
+    spec.activities.push(lint);
+    const authority = noOpAuthority(lint);
     spec.transitions = [
       { from: 'START', to: 'LINT' },
       { from: 'LINT', to: 'IMPLEMENT' },
@@ -525,7 +556,7 @@ describe('P0 缝合语义保持', () => {
         },
       ],
     };
-    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    const result = validateAndCompile({ spec, profile, bypassAuthority: authority });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   });
 
@@ -681,7 +712,10 @@ describe('P0 缝合语义保持', () => {
     const result = validateAndCompile({
       spec,
       profile,
-      bypassRegistry: emptyRegistry,
+      bypassAuthority: {
+        registry: emptyRegistry,
+        trustedIssuers: new Set([TRUSTED_ISSUER]),
+      },
     });
     assert.equal(result.ok, false, '解析不到注册就不得缝合');
     assert.ok(
@@ -693,12 +727,16 @@ describe('P0 缝合语义保持', () => {
   it('注册记录自述非 No-op → 必须拒绝（BYPASS_NOT_NOOP）', () => {
     // 注册表被绕过/填错时的第二道防线：编译期复核三张表。
     const spec = baseSpec(false);
-    spec.activities.push({
+    const lint: ActivitySpec = {
       id: 'LINT',
       executor: 'deterministic',
       effectKind: 'pure_computation',
-      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:lint@1' },
-    });
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:LINT@1' },
+    };
+    spec.activities.push(lint);
+    // 用 helper 生成合法基线，再把三张表之一改成非空 —— 这样失败点
+    // 必须落在 BYPASS_NOT_NOOP 上，而不是被别的检查抢先拦掉。
+    const authority = noOpAuthority(lint, { consumedOutputRefs: ['lintReport'] });
     spec.transitions = [
       { from: 'START', to: 'LINT' },
       { from: 'LINT', to: 'IMPLEMENT' },
@@ -706,19 +744,6 @@ describe('P0 缝合语义保持', () => {
       { from: 'TEST', to: 'ACCEPTANCE' },
       { from: 'ACCEPTANCE', to: 'RELEASE' },
     ];
-    const registry = new InMemoryBypassRegistry();
-    registry.register({
-      registrationRef: 'noop:lint@1',
-      activityId: 'LINT',
-      kind: 'transparent_noop',
-      // 号称是 No-op，但承认自己消费了下游输出 → 自相矛盾
-      consumedOutputRefs: ['lintReport'],
-      requiredStateEffects: [],
-      guardDependencies: [],
-      contractVersion: '1.0.0',
-      verifiedAt: '2026-12-31T00:00:00Z',
-      verifiedBy: 'fixture',
-    });
     const profile: WorkflowProfile = {
       ...baseProfile(),
       disposition: [
@@ -730,7 +755,7 @@ describe('P0 缝合语义保持', () => {
         },
       ],
     };
-    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    const result = validateAndCompile({ spec, profile, bypassAuthority: authority });
     assert.equal(result.ok, false);
     assert.ok(
       result.violations.some((v) => v.code === 'BYPASS_NOT_NOOP'),
@@ -741,43 +766,36 @@ describe('P0 缝合语义保持', () => {
   it('相邻双裁 → 拒绝多阶缝合（UNSUPPORTED_MULTI_STEP_REWRITE）', () => {
     // A → B → C → D，同时裁 B 和 C：分别可缝不代表组合可缝。
     const spec = baseSpec(false);
-    const registry = new InMemoryBypassRegistry();
-    registry.register({
-      registrationRef: 'noop:B@1',
-      activityId: 'B',
-      kind: 'transparent_noop',
-      consumedOutputRefs: [],
-      requiredStateEffects: [],
-      guardDependencies: [],
-      contractVersion: '1.0.0',
-      verifiedAt: '2026-12-31T00:00:00Z',
-      verifiedBy: 'fixture',
-    });
-    registry.register({
+    const bSpec: ActivitySpec = {
+      id: 'B',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:B@1' },
+    };
+    const cSpec: ActivitySpec = {
+      id: 'C',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:C@1' },
+    };
+    spec.activities.push(bSpec, cSpec);
+    const authority = noOpAuthority(bSpec);
+    (authority.registry as InMemoryBypassRegistry).register({
       registrationRef: 'noop:C@1',
       activityId: 'C',
       kind: 'transparent_noop',
       consumedOutputRefs: [],
       requiredStateEffects: [],
       guardDependencies: [],
+      specDigest: activitySpecDigest(cSpec),
+      rewriteRuleId: BYPASS_REWRITE_RULE_ID,
+      rewriteRuleVersion: BYPASS_REWRITE_RULE_VERSION,
+      verificationEvidenceRef: 'evidence:review/C@1',
+      issuerRef: TRUSTED_ISSUER,
       contractVersion: '1.0.0',
       verifiedAt: '2026-12-31T00:00:00Z',
       verifiedBy: 'fixture',
     });
-    spec.activities.push(
-      {
-        id: 'B',
-        executor: 'deterministic',
-        effectKind: 'pure_computation',
-        bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:B@1' },
-      },
-      {
-        id: 'C',
-        executor: 'deterministic',
-        effectKind: 'pure_computation',
-        bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:C@1' },
-      },
-    );
     spec.transitions = [
       { from: 'START', to: 'B' },
       { from: 'B', to: 'C' },
@@ -800,7 +818,7 @@ describe('P0 缝合语义保持', () => {
         },
       ],
     };
-    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    const result = validateAndCompile({ spec, profile, bypassAuthority: authority });
     assert.equal(result.ok, false);
     assert.ok(
       result.violations.some((v) => v.code === 'UNSUPPORTED_MULTI_STEP_REWRITE'),
@@ -939,18 +957,8 @@ describe('P0 K-2 路径完整性', () => {
       limits: { maxTransitions: 10 },
       obligations: [],
     };
-    const registry = new InMemoryBypassRegistry();
-    registry.register({
-      registrationRef: 'noop:RETRY@1',
-      activityId: 'RETRY',
-      kind: 'transparent_noop',
-      consumedOutputRefs: [],
-      requiredStateEffects: [],
-      guardDependencies: [],
-      contractVersion: '1.0.0',
-      verifiedAt: '2026-12-31T00:00:00Z',
-      verifiedBy: 'fixture',
-    });
+    const retryActivity = spec.activities.find((a) => a.id === 'RETRY')!;
+    const authority = noOpAuthority(retryActivity, { registrationRef: 'noop:RETRY@1' });
     const profile: WorkflowProfile = {
       ...baseProfile(),
       specRef: { id: 'cyclic-trim-spec', version: '1.0.0' },
@@ -963,7 +971,7 @@ describe('P0 K-2 路径完整性', () => {
         },
       ],
     };
-    const result = validateAndCompile({ spec, profile, bypassRegistry: registry });
+    const result = validateAndCompile({ spec, profile, bypassAuthority: authority });
     // RETRY 有 2 条入边（START、RELEASE）→ 不是 1:1 → 必须拒绝
     assert.equal(result.ok, false, '环里的节点不得被当作 1:1 可缝');
     assert.ok(
@@ -1081,6 +1089,260 @@ describe('K-3 独立职责', () => {
     assert.ok(
       result.violations.some((v) => v.code === 'REQUIRED_ACTIVITY_TRIMMED'),
       `期望 REQUIRED_ACTIVITY_TRIMMED，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// 9. 最终复验 T1–T3：注册可信绑定与 K3-c 独立授权
+//
+//    复验原文：「从我有一条看起来合法的 No-op 注册记录，到我有权删除
+//    当前版本的这个具体 Activity，中间还缺少可信绑定与独立复核。」
+//    这三条测试就是那个缺口的验收。
+// ─────────────────────────────────────────────────────────────
+
+describe('T1–T3 注册可信绑定与 K3-c 独立授权', () => {
+  /** 构造 A → X → B 的单链，X 可被裁。 */
+  function chainSpec(xOver: Partial<ActivitySpec> = {}): WorkflowSpec {
+    return {
+      schemaVersion: '0.1.0',
+      id: 't-spec',
+      version: '1.0.0',
+      activities: [
+        { id: 'A', executor: 'deterministic', effectKind: 'pure_computation' },
+        {
+          id: 'X',
+          executor: 'deterministic',
+          effectKind: 'pure_computation',
+          bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:X@1' },
+          ...xOver,
+        },
+        { id: 'B', executor: 'deterministic', effectKind: 'pure_computation' },
+      ],
+      transitions: [
+        { from: 'A', to: 'X' },
+        { from: 'X', to: 'B' },
+      ],
+      entry: 'A',
+      exit: ['B'],
+      limits: { maxTransitions: 10 },
+      obligations: [],
+    };
+  }
+
+  function trimX(spec: WorkflowSpec): WorkflowProfile {
+    return {
+      ...baseProfile(),
+      specRef: { id: spec.id, version: spec.version },
+      disposition: [
+        {
+          activityId: 'X',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-x@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+  }
+
+  it('T1：注册对应旧实现，但 Activity 定义已改 → 拒绝（BYPASS_STALE_REGISTRATION）', () => {
+    // 复验 §4.2 的反例：注册时 X 是无输出的 noop；
+    // 后来 X 的实现换成了产出 riskScore 的版本，**id 没变**。
+    // 只按 activityId 匹配就会拿旧记录批准新实现。
+    const oldX: ActivitySpec = {
+      id: 'X',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:X@1' },
+    };
+    // 审计时的旧定义 → 生成注册
+    const authority = noOpAuthority(oldX);
+
+    // 现在 spec 里的 X 已经变了（新增 outputs）—— 但注册引用相同
+    const spec = chainSpec({ outputs: ['riskScore'] });
+
+    const result = validateAndCompile({
+      spec,
+      profile: trimX(spec),
+      bypassAuthority: authority,
+    });
+
+    assert.equal(result.ok, false, '实现变了就必须拒绝');
+    const codes = result.violations.map((v) => v.code);
+    assert.ok(
+      codes.includes('PRODUCES_REQUIRED_OUTPUT') ||
+        codes.includes('BYPASS_STALE_REGISTRATION'),
+      `期望输出检查或过期注册拦截，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('T1b：仅 specDigest 不符（定义微小变化但无 outputs）→ 仍拒绝', () => {
+    // 更纯粹的形式：变化不在 outputs 上，只有摘要能发现。
+    const oldX: ActivitySpec = {
+      id: 'X',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      handlerRef: 'noop-handler@1.0',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:X@1' },
+    };
+    const authority = noOpAuthority(oldX, { handlerRef: 'noop-handler@1.0' });
+
+    // 换成 2.0 的实现，id 与注册引用都没变
+    const spec = chainSpec({ handlerRef: 'compute-risk-score@2.0' });
+
+    const result = validateAndCompile({
+      spec,
+      profile: trimX(spec),
+      bypassAuthority: authority,
+    });
+
+    assert.equal(result.ok, false, 'handler 换了就必须拒绝');
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_STALE_REGISTRATION'),
+      `期望 BYPASS_STALE_REGISTRATION，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('T2：Effective Plan 出现绕过 X 的边，但 X 无有效注册 → K3-c 拒绝', () => {
+    // 复验 §5.1 的核心反例：边在图上「可由绕过 X 得到」，
+    // 但 X 根本没有资格被删。图结构解释 ≠ 语义授权。
+    const spec = chainSpec();
+    // 刻意不提供任何授权
+
+    // 直接调 K-3，喂一个伪造的 plan（A→B，omissions=[X]）
+    const k3 = checkK3({
+      spec,
+      profile: trimX(spec),
+      keptActivityIds: new Set(['A', 'B']),
+      compiledTransitions: [{ from: 'A', to: 'B' }],
+      omissions: [
+        {
+          activityId: 'X',
+          disposition: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-x@1',
+          approvedBy: 'peter',
+        },
+      ],
+      stitchFailures: [], // ← 编译器声称「一切都好」
+      declaredRequiredIds: new Set(),
+      // ← 没有 bypassAuthority
+    });
+
+    assert.equal(k3.ok, false, '没有授权就不能放行这条新边');
+    assert.ok(
+      k3.violations.some((v) => v.code === 'UNAUTHORIZED_TRANSFORMATION'),
+      `期望 UNAUTHORIZED_TRANSFORMATION，实际：${JSON.stringify(k3.violations)}`,
+    );
+  });
+
+  it('T2b：同一伪造 plan，但 X 有有效注册 → K-3 放行（证明不是无脑拒绝）', () => {
+    const spec = chainSpec();
+    const x = spec.activities.find((a) => a.id === 'X')!;
+    const authority = noOpAuthority(x);
+
+    const k3 = checkK3({
+      spec,
+      profile: trimX(spec),
+      keptActivityIds: new Set(['A', 'B']),
+      compiledTransitions: [{ from: 'A', to: 'B' }],
+      omissions: [
+        {
+          activityId: 'X',
+          disposition: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:skip-x@1',
+          approvedBy: 'peter',
+        },
+      ],
+      stitchFailures: [],
+      declaredRequiredIds: new Set(),
+      bypassAuthority: authority,
+    });
+
+    assert.equal(
+      k3.ok,
+      true,
+      `有有效注册时应放行，实际：${JSON.stringify(k3.violations)}`,
+    );
+  });
+
+  it('T3：注册记录字段齐全、三表全空，但签发方不可信 → 拒绝', () => {
+    // 复验 §4.3：「一个任意用户传入的 BypassRegistry，
+    // 不能仅因为实现了相同的 TypeScript 接口，就被视为可信注册表。」
+    const spec = chainSpec();
+    const x = spec.activities.find((a) => a.id === 'X')!;
+
+    // 记录结构完全合法，但 issuerRef 不在宿主的可信集合里
+    const authority = noOpAuthority(x, { issuerRef: 'attacker:self-issued' });
+    // 注意：helper 的 trustedIssuers 只含 TRUSTED_ISSUER
+
+    const result = validateAndCompile({
+      spec,
+      profile: trimX(spec),
+      bypassAuthority: authority,
+    });
+
+    assert.equal(result.ok, false, '签发方不可信必须拒绝');
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_UNTRUSTED_ISSUER'),
+      `期望 BYPASS_UNTRUSTED_ISSUER，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('T3b：完全空的 trustedIssuers → 什么都不信任', () => {
+    const spec = chainSpec();
+    const x = spec.activities.find((a) => a.id === 'X')!;
+    const base = noOpAuthority(x);
+
+    const result = validateAndCompile({
+      spec,
+      profile: trimX(spec),
+      bypassAuthority: { registry: base.registry, trustedIssuers: new Set() },
+    });
+
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_UNTRUSTED_ISSUER'),
+      `期望 BYPASS_UNTRUSTED_ISSUER，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('规则版本不符 → 拒绝（BYPASS_RULE_MISMATCH）', () => {
+    // 注册授权的是别的变换规则，不能拿来执行本规则
+    const spec = chainSpec();
+    const x = spec.activities.find((a) => a.id === 'X')!;
+    const authority = noOpAuthority(x, {
+      rewriteRuleId: 'some-other-rule',
+      rewriteRuleVersion: '9.9.9',
+    });
+
+    const result = validateAndCompile({
+      spec,
+      profile: trimX(spec),
+      bypassAuthority: authority,
+    });
+
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_RULE_MISMATCH'),
+      `期望 BYPASS_RULE_MISMATCH，实际：${JSON.stringify(result.violations)}`,
+    );
+  });
+
+  it('审核证据为空 → 拒绝（BYPASS_UNVERIFIED）', () => {
+    const spec = chainSpec();
+    const x = spec.activities.find((a) => a.id === 'X')!;
+    const authority = noOpAuthority(x, { verificationEvidenceRef: '   ' });
+
+    const result = validateAndCompile({
+      spec,
+      profile: trimX(spec),
+      bypassAuthority: authority,
+    });
+
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some((v) => v.code === 'BYPASS_UNVERIFIED'),
+      `期望 BYPASS_UNVERIFIED，实际：${JSON.stringify(result.violations)}`,
     );
   });
 });

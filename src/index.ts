@@ -73,12 +73,16 @@ export { canStitchTransparently } from './compile/compile.ts';
 // 透明 No-op 注册表（复验 P0-1 的信任锚）
 export {
   InMemoryBypassRegistry,
+  BYPASS_REWRITE_RULE_ID,
+  BYPASS_REWRITE_RULE_VERSION,
+  activitySpecDigest,
   declaresOutputs,
   findGuardedIncidentEdge,
   verifyBypass,
 } from './compile/bypass.ts';
 export type {
   BypassAcceptance,
+  BypassAuthority,
   BypassRejection,
   BypassRejectionCode,
   BypassRegistry,

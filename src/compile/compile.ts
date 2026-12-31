@@ -16,7 +16,7 @@ import {
   findGuardedIncidentEdge,
   verifyBypass,
 } from './bypass.ts';
-import type { BypassRegistry, BypassRejectionCode } from './bypass.ts';
+import type { BypassAuthority, BypassRejectionCode } from './bypass.ts';
 import type {
   CompositeObligations,
   CompiledActivity,
@@ -38,12 +38,15 @@ export interface CompileInput {
   /** 监管义务。 */
   regulatoryObligations?: Obligation[];
   /**
-   * 透明 No-op 注册表（复验 P0-1 的信任锚）。
+   * 透明 No-op 的**可信授权**（复验 P0-1 的信任锚）。
    *
    * ⚠️ 不传 = **任何被裁节点都不会被缝合**（Fail Closed）。
    * 这是刻意的默认值：宁可拒绝一个合法优化，也不放行未经证明的路径。
+   *
+   * ⚠️ 注意这里不是裸 registry：必须同时声明 trustedIssuers。
+   * 一个任意传入的注册表不能仅因为实现了同样的 TS 接口就被视为可信。
    */
-  bypassRegistry?: BypassRegistry;
+  bypassAuthority?: BypassAuthority;
   /** 审计用；不进 Hash。 */
   compiledBy?: string;
   /** 审计用；不进 Hash。不传则用固定值，保证测试确定性。 */
@@ -177,7 +180,7 @@ export function compile(input: CompileInput): CompileResult {
     profile.additionalObligations,
     stitchFailures,
     transitionRewrites,
-    { ...(input.bypassRegistry !== undefined ? { bypassRegistry: input.bypassRegistry } : {}), trimmedIds },
+    { ...(input.bypassAuthority !== undefined ? { bypassAuthority: input.bypassAuthority } : {}), trimmedIds },
   );
 
   // ── 5. 组装 content
@@ -256,10 +259,13 @@ export type StitchFailureCode =
   | 'PRODUCES_REQUIRED_OUTPUT'
   | 'GUARDED_EDGE_FLATTENING'
   | 'UNSUPPORTED_MULTI_STEP_REWRITE'
-  | 'NO_BYPASS_REGISTRY'
+  | 'NO_BYPASS_AUTHORITY'
   | 'NO_BYPASS_CONTRACT'
   | 'BYPASS_UNVERIFIED'
-  | 'BYPASS_NOT_NOOP';
+  | 'BYPASS_NOT_NOOP'
+  | 'BYPASS_STALE_REGISTRATION'
+  | 'BYPASS_UNTRUSTED_ISSUER'
+  | 'BYPASS_RULE_MISMATCH';
 
 /**
  * 缝合来源记录（复验 Q2.2）。
@@ -276,7 +282,7 @@ export interface TransitionRewriteEvidence {
 }
 
 export interface StitchOptions {
-  bypassRegistry?: BypassRegistry;
+  bypassAuthority?: BypassAuthority;
   /** 本次被裁的全部活动 id —— 用来识别多阶（跨多个被裁节点）缝合。 */
   trimmedIds?: ReadonlySet<string>;
 }
@@ -407,7 +413,7 @@ export function canStitchTransparently(
 
   // ── 判据 9：No-op 注册表验证（信任锚；复验 P0-1 的核心要求）
   // 「不满足任一条 → Fail Closed」里最硬的一条：没有注册表就没有证明。
-  const bypass = verifyBypass(activity, options.bypassRegistry);
+  const bypass = verifyBypass(activity, options.bypassAuthority);
   if (!bypass.ok) {
     return {
       ok: false,

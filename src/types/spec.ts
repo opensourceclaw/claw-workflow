@@ -51,6 +51,14 @@ export interface ActivitySpec {
    */
   outputs?: string[];
   /**
+   * 宿主侧执行实现引用（可选）。
+   *
+   * F1 的执行对象就是 ActivitySpec 本身，所以通常不需要；
+   * 当宿主把执行逻辑放在独立 handler 里时，用它把注册绑定到具体实现版本。
+   * 与注册记录的 `handlerRef` 不一致 → 视为过期注册。
+   */
+  handlerRef?: string;
+  /**
    * 透明 No-op 验证契约（复验 P0-1 的最小修复）。
    *
    * 关键设计：**这些不是作者声明即可信的自我认证**。
@@ -76,6 +84,21 @@ export interface BypassContract {
  * 注册表里的一条已核验 No-op 记录。
  *
  * 三张表必须为空，且编译期会再查一遍 —— 不信任注册表的自报。
+ *
+ * ── 版本与信任绑定（最终复验 §4.2/§4.3 要求）──
+ *
+ * 复验反例：Activity X 最初是 `noop-handler@1.0`（无输出），注册后
+ * 实现被换成 `compute-risk-score@2.0`（产出 riskScore），**但 id 没变**。
+ * 只按 activityId 匹配就会拿旧记录批准新实现。
+ *
+ * ⇒ 因此记录必须绑定到「被审核的那个具体定义」与「有权发布它的主体」：
+ *   `specDigest` 钉住活动定义；`issuerRef` 钉住发布主体；
+ *   `rewriteRuleId/Version` 钉住这条注册授权的是哪一种变换；
+ *   `verificationEvidenceRef` 指向审核证据。
+ *
+ * ⚠️ F1 的能力边界：这些是**结构性绑定**，不是密码学证明。
+ * kernel 能保证「记录与当前输入一致」，不能保证「记录本身是真的」——
+ * 后者依赖宿主只注入自己控制的注册表（见 BypassAuthority）。
  */
 export interface VerifiedNoOpRegistration {
   registrationRef: string;
@@ -88,6 +111,31 @@ export interface VerifiedNoOpRegistration {
   requiredStateEffects: readonly string[];
   /** 该活动的判定被哪些 Guard 依赖 —— 必须为空。 */
   guardDependencies: readonly string[];
+
+  /**
+   * 被审核的 ActivitySpec 的内容指纹（`hashContent(activitySpec)`）。
+   *
+   * 活动定义一改（outputs、capabilities、effectKind…），摘要就变，
+   * 旧注册立刻失效 —— 这就是「过期注册」的拦截点。
+   */
+  specDigest: string;
+  /**
+   * 宿主侧执行实现引用（当宿主有独立 handler 代码时才需要）。
+   * F1 的执行对象就是 ActivitySpec 本身，所以此项可选；
+   * 一旦提供，必须与编译输入里活动声明的 `handlerRef` 一致。
+   */
+  handlerRef?: string;
+  /** 该注册授权的变换规则（必须与编译器的规则一致）。 */
+  rewriteRuleId: string;
+  rewriteRuleVersion: string;
+  /** 指向可信审核记录/测试证据。不得为空。 */
+  verificationEvidenceRef: string;
+  /**
+   * 发布该注册的主体。必须落在宿主声明的 trustedIssuers 里。
+   * 不是自由填写的身份字符串 —— 见 BypassAuthority。
+   */
+  issuerRef: string;
+
   contractVersion: string;
   verifiedAt: string;
   verifiedBy: string;

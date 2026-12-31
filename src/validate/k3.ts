@@ -30,6 +30,8 @@ import type {
   OmissionRecord,
 } from '../types/plan.ts';
 import type { TransitionSpec, WorkflowSpec } from '../types/spec.ts';
+import { verifyBypass } from '../compile/bypass.ts';
+import type { BypassAuthority } from '../compile/bypass.ts';
 
 export interface K3Input {
   spec: WorkflowSpec;
@@ -44,6 +46,17 @@ export interface K3Input {
   stitchFailures: Array<{ activityId: string; reason: string; code?: string }>;
   /** profile 里声明为 REQUIRED 的活动 id。 */
   declaredRequiredIds: Set<string>;
+  /**
+   * 可信 No-op 授权 —— K3-c 独立复核用。
+   *
+   * ⚠️ 关键：K-3 **不采信**编译器的结论（`stitchFailures` 或它产出的边）。
+   * 它用**原始 spec** + 这份授权重新跑一遍 `verifyBypass`。
+   *
+   * 理由（最终复验 §5.1）：「按前驱×后继重算出一条边」只能证明
+   * 「这条边在图上可被解释」，**不能**证明「这条边获得了变换许可」。
+   * 两个问题不同。
+   */
+  bypassAuthority?: BypassAuthority;
 }
 
 export function checkK3(input: K3Input): ValidationResult {
@@ -81,15 +94,24 @@ export function checkK3(input: K3Input): ValidationResult {
 
   // ── K3-c：变换不得引入原始 spec 中不存在的边
   //
-  // 这是"控制流扩展"检查。缝合合法时会新增边（p→s），但那条边必须
-  // 能被原始图解释为"绕过被裁节点的路径"。若一条新边既不在原图里，
-  // 也不是某个被裁节点的前驱→后继组合，那就是凭空生成的。
+  // 这是"控制流扩展"检查。缝合合法时会新增边（p→s）。
+  //
+  // ⚠️ 最终复验 §5.1 的裁定：**「能被图结构解释」不等于「已获授权」。**
+  //
+  // 旧实现只做了前者（按前驱×后继重算一条边，能推出就放行）。那是错的：
+  // 若 X 根本没资格被删，START→RELEASE 依然"可由绕过 X 得到"，
+  // 但它不合法。真正要问的是：X 是否有与当前 spec 版本匹配的可信 No-op 注册？
+  //
+  // ⇒ 现在对每条新增边，K-3 **独立**做三件事：
+  //   ① 找出能解释这条边的被裁节点
+  //   ② 用**原始 spec** + 可信授权重新跑 verifyBypass（不看编译器的结论）
+  //   ③ 只有 verifyBypass 通过，才认为这条边获准
   const originalEdges = new Set(
     spec.transitions.map((t: TransitionSpec) => `${t.from}→${t.to}`),
   );
 
-  // 允许的缝合边：对每个被裁节点，其存活前驱 → 存活后继
-  const allowedStitchEdges = new Set<string>();
+  // 每个被裁节点「能解释」哪些新边（纯图结构，仅用于定位候选）
+  const explainable = new Map<string, string[]>();
   for (const omission of omissions) {
     const preds = spec.transitions
       .filter((t) => t.to === omission.activityId && input.keptActivityIds.has(t.from))
@@ -98,20 +120,65 @@ export function checkK3(input: K3Input): ValidationResult {
       .filter((t) => t.from === omission.activityId && input.keptActivityIds.has(t.to))
       .map((t) => t.to);
     for (const p of preds) {
-      for (const s of succs) allowedStitchEdges.add(`${p}→${s}`);
+      for (const s of succs) {
+        const key = `${p}→${s}`;
+        const list = explainable.get(key);
+        if (list === undefined) explainable.set(key, [omission.activityId]);
+        else list.push(omission.activityId);
+      }
     }
   }
 
   for (const t of compiledTransitions) {
     const key = `${t.from}→${t.to}`;
     if (originalEdges.has(key)) continue;
-    if (allowedStitchEdges.has(key)) continue;
-    violations.push({
-      rule: 'K-3',
-      code: 'UNAUTHORIZED_CONTROL_FLOW_EDGE',
-      message:
-        `变换引入了原始 spec 中不存在、也无法由裁剪解释的边：${key}`,
-    });
+
+    const candidates = explainable.get(key);
+
+    // ① 没有任何被裁节点能解释这条边 → 凭空生成
+    if (candidates === undefined) {
+      violations.push({
+        rule: 'K-3',
+        code: 'UNAUTHORIZED_CONTROL_FLOW_EDGE',
+        message:
+          `变换引入了原始 spec 中不存在、也无法由任何裁剪解释的边：${key}`,
+      });
+      continue;
+    }
+
+    // ② 对每个候选被裁节点，独立复核它是否真的获准被删
+    //    任一候选通过即可（多条裁剪路径可能合成同一条边）
+    let authorised = false;
+    const rejectionReasons: string[] = [];
+
+    for (const activityId of candidates) {
+      const activity = spec.activities.find((a) => a.id === activityId);
+      if (activity === undefined) {
+        rejectionReasons.push(`${activityId}: activity not found in original spec`);
+        continue;
+      }
+
+      // 复用 kernel 的纯验证逻辑 —— 但输入是**原始 spec** 与宿主授权，
+      // 不是编译器算出来的任何标志。
+      const verdict = verifyBypass(activity, input.bypassAuthority);
+      if (verdict.ok) {
+        authorised = true;
+        break;
+      }
+      rejectionReasons.push(`${activityId}: [${verdict.code}] ${verdict.reason}`);
+    }
+
+    // ③ 图结构可解释，但没有任何一条注册能授权它
+    if (!authorised) {
+      violations.push({
+        rule: 'K-3',
+        code: 'UNAUTHORIZED_TRANSFORMATION',
+        message:
+          `边 ${key} 在图上可由裁剪解释，但没有任何被裁节点持有有效的 ` +
+          `No-op 授权 —— 图结构解释不等于语义授权。拒绝理由：` +
+          rejectionReasons.join('；'),
+      });
+    }
   }
 
   return { ok: violations.length === 0, violations };
