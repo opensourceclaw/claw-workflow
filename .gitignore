@@ -36,3 +36,9 @@ inbox/
 !dist/index.js
 # 论文二进制不入库：可复现性由 arXiv ID 保证（见 docs/research/重点论文/README.md）
 docs/research/重点论文/*.pdf
+
+# 设计文档与评审记录：本地保留，不入公共仓库（Peter 2026-12-31 裁定）
+# 公共仓库只发布代码、测试与 README；docs/ 与 deploy/ 留在本地作为工作记录。
+docs/
+deploy/
+!docs/research/重点论文/*.pdf
