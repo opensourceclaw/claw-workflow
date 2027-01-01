@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+
+      # better-sqlite3 is an OPTIONAL peer, not a dependency: the runtime
+      # lazy-loads it only when SqliteWorkflowPersistencePort is used.
+      # CI installs it so the F2 SQLite suite can actually run — a single
+      # cloned repo has no ../claw-graph sibling for the test helper to fall
+      # back on (see tests/helpers/resolve-better-sqlite3.ts and the README
+      # "Testing Prerequisite" note).
+      #
+      # --no-save keeps package.json a zero-dependency manifest; the pin
+      # matches the major the runtime error message points at.
+      - name: Install optional peer for the SQLite suite
+        run: npm install --no-save better-sqlite3@^12
+
+      - run: npm test

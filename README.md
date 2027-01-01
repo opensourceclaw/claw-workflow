@@ -154,7 +154,7 @@ npm test
 npx tsc --noEmit
 ```
 
-**Testing Prerequisite**: F2 (SQLite state persistence) tests require `better-sqlite3` available at runtime. In development environments, this is resolved from sibling repositories (`../claw-graph/node_modules/better-sqlite3` or `../devclaw/node_modules/better-sqlite3`). For fully isolated CI runs, install `better-sqlite3` as an optional devDependency.
+**Testing Prerequisite**: F2 (SQLite state persistence) tests require `better-sqlite3` at runtime. It is an **optional peer, not a dependency** — the runtime lazy-loads it only when `SqliteWorkflowPersistencePort` is used. The test helper resolves it in this order: (1) **this repo's `node_modules`**, (2) `../claw-graph`, (3) `../devclaw`. So either install it here (`npm i -D better-sqlite3@^12`, or the CI equivalent `npm install --no-save`) or run alongside a sibling repo that has it. For fully isolated CI, install it explicitly — see `.github/workflows/ci.yml`.
 
 ### Migrating from an Earlier Plan
 

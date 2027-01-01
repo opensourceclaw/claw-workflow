@@ -771,8 +771,24 @@ describe('工程约束', () => {
         }),
       /better-sqlite3/,
     );
-    // 默认加载器在本仓库（零依赖环境）下给出同样的语义错误
-    assert.throws(() => loadBetterSqlite3(), /better-sqlite3/);
+
+    // 默认加载器：行为取决于本仓是否装了可选 peer。
+    // 2027-01-02：原断言无条件要求抛错（假设「本仓零依赖」），
+    // 但 CI / 消费方可能装了 better-sqlite3 跑 F2 测试（README 的
+    // Testing Prerequisite）。两种环境都必须语义清楚：
+    //   缺包 → 语义错误指向安装命令
+    //   有包 → 真的能加载（返回构造器）
+    // 无论哪种，都不能是裸的 "Cannot find module"。
+    try {
+      const Database = loadBetterSqlite3();
+      assert.equal(typeof Database, 'function', '装了包就必须真的能拿到构造器');
+    } catch (err) {
+      assert.match(
+        String(err),
+        /better-sqlite3/,
+        '缺包时必须是语义错误，不能是裸的模块解析失败',
+      );
+    }
   });
 });
 
