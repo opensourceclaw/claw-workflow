@@ -9,19 +9,26 @@
  *   ✅ 剥离 undefined（JCS 不处理 undefined）
  *   ✅ 数组顺序保持原样（JCS 不排数组；数组序是语义，由编译器保证确定性）
  *   ✅ 数字按 ECMAScript Number→String 规则
- *   ❌ 未处理 Unicode 规范化形式（NFC/NFD）—— 偏离项
- *   ❌ 未拦截 BigInt / NaN / Infinity —— 偏离项，由调用方保证
+ *   ✅ 拦截 BigInt / NaN / Infinity（抛错）—— 与 RFC 8785 的可表示性约束一致，
+ *      **不是偏离项**。（2027-01-02 修正：此处原声明「未拦截，由调用方保证」，
+ *      与实现不符——实现一直在拒。声明一个不存在的缺口比没有声明更危险：
+ *      它让 drift lock 测试去锁一个假想的行为。现由 D3/D4 锁定实际行为。）
+ *   ❌ 未处理 Unicode 规范化形式（NFC/NFD）—— 偏离项（由 D1/D2 锁定）
  *
  * 偏离项必须在 drift lock 测试里断言，不能口头声明。
+ * drift lock：tests/canonical-jcs-drift-lock.test.ts（D1–D5，D5 精确锁定
+ * CANONICAL_SPEC.deviations 清单本身——增删任何一项都会红）。
  */
 
 import { createHash } from 'node:crypto';
 
 export const CANONICAL_SPEC = {
   standard: 'RFC 8785 (JCS) subset',
+  // 2027-01-02：原第二项 'no BigInt/NaN/Infinity rejection (caller must
+  // guarantee)' 已删除——实现一直在拒（抛错），该「偏离」不存在，且拒绝
+  // 非有限数/BigInt 本就是 RFC 8785 可表示性约束的要求。D5 精确锁定本数组。
   deviations: [
     'no unicode normalization (NFC/NFD not applied)',
-    'no BigInt/NaN/Infinity rejection (caller must guarantee)',
   ],
   hashAlgorithm: 'sha256',
 } as const;

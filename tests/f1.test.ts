@@ -1346,3 +1346,99 @@ describe('T1–T3 注册可信绑定与 K3-c 独立授权', () => {
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// G2（task-friday-canonical-drift-lock-20270102.md §2）：
+// K3-c 多候选边 —— 证明 break 不是短路漏洞。
+//
+// 这是「证明代码正确」的测试，不是「发现 bug」的测试。
+// 价值：未来的维护者不必重新推理 k3.ts 候选循环里 break 的语义。
+//
+// 语义（k3.ts K3-c ② 段，实读核实）：authorised = 任一候选通过
+// verifyBypass；break 只出现在成功之后，失败 push 拒绝理由并继续。
+// ⇒ 失败候选排在成功候选前面时，不得短路后面的授权。
+//
+// 构造：START→REVIEW→IMPLEMENT 与 START→LINT→IMPLEMENT 并行，两者
+// 都被裁 → 编译产出新边 START→IMPLEMENT，候选 = [REVIEW, LINT]
+//（候选顺序 = omissions 顺序 = spec.activities 顺序；REVIEW 故意排前
+// —— 失败候选在成功候选之前，是唯一能暴露「break 短路」的排列）。
+//
+// 断言口径（任务书 §2.2 原文）：「不产生 UNAUTHORIZED_TRANSFORMATION」。
+// 注意：整体 result.ok 为 false —— REVIEW 自身的无注册裁剪按自己的罪
+// 被拒（K3-a BYPASS_UNVERIFIED），这是预期：边授权（K3-c）与活动拒绝
+// （K3-a）相互独立、互不豁免，正是本测试要锁定的语义。
+// ─────────────────────────────────────────────────────────────
+
+describe('K3-c 多候选边（G2：break 不是短路漏洞）', () => {
+  it('K3-c：多候选边 —— 仅一个候选有有效注册时仍放行（break 不是短路漏洞）', () => {
+    const spec = baseSpec(false);
+    // X = LINT：有已核验 No-op 注册；Y = REVIEW：声明契约但注册不可解析。
+    const review: ActivitySpec = {
+      id: 'REVIEW',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:ghost-review@1' },
+    };
+    const lint: ActivitySpec = {
+      id: 'LINT',
+      executor: 'deterministic',
+      effectKind: 'pure_computation',
+      bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:LINT@1' },
+    };
+    // REVIEW 排在 LINT 之前 → omissions = [REVIEW, LINT] → 候选顺序 [REVIEW, LINT]
+    spec.activities.splice(1, 0, review, lint);
+    spec.transitions = [
+      { from: 'START', to: 'REVIEW' },
+      { from: 'REVIEW', to: 'IMPLEMENT' },
+      { from: 'START', to: 'LINT' },
+      { from: 'LINT', to: 'IMPLEMENT' },
+      { from: 'IMPLEMENT', to: 'TEST' },
+      { from: 'TEST', to: 'ACCEPTANCE' },
+      { from: 'ACCEPTANCE', to: 'RELEASE' },
+    ];
+    const profile: WorkflowProfile = {
+      ...baseProfile(),
+      disposition: [
+        {
+          activityId: 'REVIEW',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:no-review@1',
+          approvedBy: 'peter',
+        },
+        {
+          activityId: 'LINT',
+          kind: 'OMITTED_BY_PROFILE',
+          rationaleRef: 'rationale:no-lint@1',
+          approvedBy: 'peter',
+        },
+      ],
+    };
+    // 注册表只有 LINT 的注册；REVIEW 的 ghost ref 解析不到
+    const authority = noOpAuthority(lint);
+
+    const result = validateAndCompile({ spec, profile, bypassAuthority: authority });
+
+    // 核心断言（任务书 §2.2）：边 START→IMPLEMENT 经 LINT 获准 ——
+    // 候选 REVIEW 失败后循环继续、候选 LINT 通过，不产生 UNAUTHORIZED_TRANSFORMATION。
+    const unauthorized = result.violations.filter(
+      (v) => v.code === 'UNAUTHORIZED_TRANSFORMATION',
+    );
+    assert.equal(
+      unauthorized.length,
+      0,
+      `边应经 LINT 获准，实际：${JSON.stringify(result.violations)}`,
+    );
+
+    // 独立性断言：REVIEW 的无注册裁剪仍按自己的罪被拒（K3-a）——
+    // 「边获准」与「未注册活动被拒」是两回事，互不豁免。
+    assert.ok(
+      result.violations.some(
+        (v) => v.rule === 'K-3' && v.code === 'BYPASS_UNVERIFIED' && v.activityId === 'REVIEW',
+      ),
+      `期望 REVIEW 的 BYPASS_UNVERIFIED，实际：${JSON.stringify(result.violations)}`,
+    );
+
+    // 整体不通过是预期（REVIEW 自身失败）—— G2 证明的是「边获准」，不是「整体通过」。
+    assert.equal(result.ok, false);
+  });
+});

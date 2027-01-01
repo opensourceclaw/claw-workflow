@@ -154,6 +154,8 @@ npm test
 npx tsc --noEmit
 ```
 
+**Testing Prerequisite**: F2 (SQLite state persistence) tests require `better-sqlite3` available at runtime. In development environments, this is resolved from sibling repositories (`../claw-graph/node_modules/better-sqlite3` or `../devclaw/node_modules/better-sqlite3`). For fully isolated CI runs, install `better-sqlite3` as an optional devDependency.
+
 ### Migrating from an Earlier Plan
 
 Nothing to migrate — v0.1.0 is the first implementation. Earlier design drafts described decisions taken before code existed; where any surviving note disagrees with this README, **the README and the tests are authoritative**.
