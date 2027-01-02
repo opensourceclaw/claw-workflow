@@ -65,12 +65,27 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     continue
   fi
 
-  [ "$remote_ref" = "refs/heads/main" ] || continue
+  # Gate both branch and tag pushes. A tag push is a release action too —
+  # §3 of UNIFIED-RELEASE-PROCESS lists `git push <tag>` as ReleaseAgent's.
+  # Leaving tags ungated would keep the cheapest bypass open: the Architect
+  # could create and push a tag, and a release would follow from a tag that
+  # appeared without a dispatch record.
+  case "$remote_ref" in
+    refs/heads/main) ref_kind=branch ;;
+    refs/tags/*)     ref_kind=tag ;;
+    *) continue ;;
+  esac
   [ "$local_sha" = "$remote_sha" ] && continue
 
-  # Batch window start: the oldest commit being pushed.
-  wstart=0
-  if is_zero_sha "$remote_sha"; then
+  # Batch window start: the oldest thing this push introduces.
+  #
+  # For a tag, `git log --reverse <sha>` would walk the entire history back to
+  # the root commit, making wstart ancient and almost any dispatch record pass.
+  # A tag push introduces exactly one thing — the tag — so the window is the
+  # tagged commit's own timestamp.
+  if [ "$ref_kind" = tag ]; then
+    wstart=$(git log -1 --format=%ct "${local_sha}^{commit}" 2>/dev/null)
+  elif is_zero_sha "$remote_sha"; then
     wstart=$(git log --reverse --format=%ct "$local_sha" 2>/dev/null | head -1)
   else
     wstart=$(git log --format=%ct "$remote_sha..$local_sha" 2>/dev/null | tail -1)
@@ -107,7 +122,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   done
 
   if [ "$dispatch_ok" -ne 1 ]; then
-    echo "[push-dispatch] PUSH REJECTED: push to refs/heads/main is a release action owned by ${RELEASE_PERSONA} (Peter ruling 2026-11-06; seat per configs/role-mapping.json)." >&2
+    if [ "$ref_kind" = tag ]; then
+      echo "[push-dispatch] PUSH REJECTED: pushing tag ${remote_ref#refs/tags/} is a release action owned by ${RELEASE_PERSONA} (Peter ruling 2026-11-06; seat per configs/role-mapping.json)." >&2
+    else
+      echo "[push-dispatch] PUSH REJECTED: push to refs/heads/main is a release action owned by ${RELEASE_PERSONA} (Peter ruling 2026-11-06; seat per configs/role-mapping.json)." >&2
+    fi
     echo "  - missing: inbox/inbox-release/ record with 'Approver: Peter' + 'APPROVED' + 'Dispatcher: ${RELEASE_PERSONA}' (or To/Assignee: ${RELEASE_PERSONA}) newer than batch start" >&2
     echo "  - fix: add the dispatch record (the same file may carry the Peter approval) and retry" >&2
     dispatch_rc=1
