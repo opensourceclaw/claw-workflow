@@ -85,6 +85,9 @@ export type RuleId =
   | 'E16'   // classification 约束（F1 暂不实现）
   | 'E21'   // selector.attributes 过 schema
   | 'E22'   // namespace 不得为 core
+  | 'E29'   // 图完整性细化（co-reachability + 出口终端性，P-1/P-2a/P-2b；
+            //        P-1 是 E1 EXIT_UNREACHABLE 的反向对偶——按 Vision 2027-01-02
+            //        时机关切暂挂 E29，见 rule-registry.ts 的 criterion）
   | 'E35'   // 外部副作用必须有核对配置
   | 'K-1'   // 义务保持
   | 'K-2'   // 履行覆盖

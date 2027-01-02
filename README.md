@@ -160,6 +160,13 @@ npx tsc --noEmit
 
 Nothing to migrate — v0.1.0 is the first implementation. Earlier design drafts described decisions taken before code existed; where any surviving note disagrees with this README, **the README and the tests are authoritative**.
 
+## Data Provenance
+
+The rule set (E-series, K-series) derives from reference material collected
+from ChatGPT discussions during design. It is **reference data, not a
+normative specification** — where this README or the tests disagree with it,
+the README and the tests are authoritative.
+
 ---
 
 ## Architecture

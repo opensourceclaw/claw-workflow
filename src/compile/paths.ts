@@ -57,6 +57,9 @@ export function enumeratePathsDetailed(spec: WorkflowSpec): PathEnumeration {
       prunedCount += 1;   // ← 被上界剪掉，不是"没有路径"
       return;
     }
+    // 当 exit 为终端节点（sink）时，此递归自动终止（Vision 2027-01-02 裁定
+    // exit 必为 sink；命中后沿出边继续的分支对合法图是死代码——非 sink 的
+    // 出口现由 E29/P-2a 在编译期拒绝。实现保留不动，仅注记。）
     if (exits.has(node)) paths.push([...path]);
 
     for (const next of adjacency.get(node) ?? []) {

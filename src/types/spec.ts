@@ -183,8 +183,16 @@ export interface WorkflowSpec {
    * 第四轮指出我漏了这一源：composite 必须是四源并集。
    */
   obligations?: Obligation[];
-  /** 无 decision advice 时使用（FT-5：由 spec 显式声明，不由 kernel 猜"最保守"）。 */
-  defaultProfileId?: string;
+  /**
+   * 无 decision advice 时使用（FT-5：由 spec 显式声明，不由 kernel 猜"最保守"
+   * —— 该词无全序定义）。
+   *
+   * **必填**（B-5，Vision 裁定 2027-01-02：「计划正确，代码错误」）：
+   * kernel 入口（validateAndCompile）对缺失/空值抛 KernelError('NO_DEFAULT_PROFILE')。
+   * 此举不改变任何运行态分支逻辑（F1 不消费本字段），只收紧契约：
+   * spec 必须显式声明默认剖面。
+   */
+  defaultProfileId: string;
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@
  * 统一校验入口 —— 把结构规则 + K-1/K-2/K-3 串成一条流水线
  *
  * 顺序很重要：
- *   1. 结构规则（E1/E6a/E6c/E35）—— 图不合法，后面全部免谈
+ *   1. 结构规则（E1/E6a/E6c/E29/E35）—— 图不合法，后面全部免谈
  *   2. selector 校验（E21/E22）
  *   3. 编译（应用裁剪）
  *   4. K-1（义务合成完整性）—— 义务本身要正确
@@ -11,11 +11,12 @@
  */
 
 import { compile, type CompileInput, type CompileResult } from '../compile/compile.ts';
+import { KernelError } from '../types/errors.ts';
 import type { ValidationResult, Violation } from '../types/plan.ts';
 import { checkK1 } from './k1.ts';
 import { checkK2 } from './k2.ts';
 import { checkK3 } from './k3.ts';
-import { checkCapabilities, checkE1, checkSelector } from './rules.ts';
+import { checkCapabilities, checkE1, checkE29, checkSelector } from './rules.ts';
 
 export interface ValidateAndCompileResult {
   ok: boolean;
@@ -58,12 +59,25 @@ function trimmedView(
 }
 
 export function validateAndCompile(input: CompileInput): ValidateAndCompileResult {
+  // B-5 入口守卫（Vision 裁定 2027-01-02）：defaultProfileId 必填且非空。
+  // 不改变任何运行态分支逻辑——F1 不消费该字段；守卫针对的是无类型调用方
+  // （JS/断言绕过）与空串，把「spec 必须显式声明默认剖面」变成入口契约。
+  const dpi = input.spec.defaultProfileId;
+  if (typeof dpi !== 'string' || dpi.trim() === '') {
+    throw new KernelError(
+      'NO_DEFAULT_PROFILE',
+      'WorkflowSpec.defaultProfileId 必须是非空字符串 —— FT-5：由 spec 显式声明，' +
+        '不由 kernel 猜「最保守」（该词无全序定义）。',
+    );
+  }
+
   const violations: Violation[] = [];
   const warnings: string[] = [];
 
   // ── 1. 结构规则（原始 spec）
   violations.push(...checkE1(input.spec).violations);
   violations.push(...checkCapabilities(input.spec).violations);
+  violations.push(...checkE29(input.spec).violations);
   violations.push(...checkSelector(input.profile).violations);
 
   // 结构不合法则不继续（后续检查无意义）

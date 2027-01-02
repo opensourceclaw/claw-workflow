@@ -24,6 +24,7 @@ import type { BypassAuthority } from '../src/compile/bypass.ts';
 import { enumeratePaths } from '../src/compile/paths.ts';
 import { validateAndCompile } from '../src/validate/index.ts';
 import { checkK3 } from '../src/validate/k3.ts';
+import { KernelError } from '../src/types/errors.ts';
 import type {
   ActivityCapabilities,
   ActivitySpec,
@@ -32,6 +33,7 @@ import type {
   WorkflowSpec,
 } from '../src/types/spec.ts';
 import type { WorkflowProfile } from '../src/types/profile.ts';
+import type { Violation } from '../src/types/plan.ts';
 
 // ─────────────────────────────────────────────────────────────
 // Fixture 构造器
@@ -123,6 +125,7 @@ function baseSpec(withBypass: boolean): WorkflowSpec {
     schemaVersion: '0.1.0',
     id: 'k2-spec',
     version: '1.0.0',
+    defaultProfileId: 'devclaw-lite',
     activities: [
       { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
       {
@@ -470,6 +473,7 @@ describe('P0 缝合语义保持', () => {
       schemaVersion: '0.1.0',
       id: 'branch-spec',
       version: '1.0.0',
+      defaultProfileId: 'devclaw-lite',
       activities: [
         { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
         { id: 'CHECK', executor: 'deterministic', effectKind: 'pure_computation' },
@@ -899,6 +903,7 @@ describe('P0 K-2 路径完整性', () => {
       schemaVersion: '0.1.0',
       id: 'cyclic-spec',
       version: '1.0.0',
+      defaultProfileId: 'devclaw-lite',
       activities: [
         { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
         { id: 'TEST', executor: 'deterministic', effectKind: 'pure_computation' },
@@ -937,6 +942,7 @@ describe('P0 K-2 路径完整性', () => {
       schemaVersion: '0.1.0',
       id: 'cyclic-trim-spec',
       version: '1.0.0',
+      defaultProfileId: 'devclaw-lite',
       activities: [
         { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
         {
@@ -946,14 +952,22 @@ describe('P0 K-2 路径完整性', () => {
           bypassContract: { kind: 'transparent_noop', registrationRef: 'noop:RETRY@1' },
         },
         { id: 'RELEASE', executor: 'deterministic', effectKind: 'pure_computation' },
+        // DONE：sink 出口。夹具说明（2027-01-02，E29 单）：Vision Q2 裁定 exit 必为
+        // sink，原 exit:['RELEASE'] 与环边 RELEASE→RETRY 冲突。任务书给的两个修法
+        // 在 E29 实现后都破坏本测试（实证见回执 §3）：改 exit:['RETRY'] → RETRY 有
+        // 出边 → P-2a EXIT_NOT_TERMINAL 在结构阶段早退，UNSAFE_TRIM 永远到不了；
+        // 移除环边 → RETRY 变 1:1 可缝，断言直接失败。变体 C 同时满足：环保留
+        // （测试目的）、DONE 是声明的 sink（E29 清洁）、RETRY 仍 2 入边（不可缝）。
+        { id: 'DONE', executor: 'deterministic', effectKind: 'pure_computation' },
       ],
       transitions: [
         { from: 'START', to: 'RETRY' },
         { from: 'RETRY', to: 'RELEASE' },
         { from: 'RELEASE', to: 'RETRY' }, // ← 回到被裁节点的环边
+        { from: 'RETRY', to: 'DONE' },   // 合法出口（sink，已声明）——E29 清洁所需
       ],
       entry: 'START',
-      exit: ['RELEASE'],
+      exit: ['DONE'],
       limits: { maxTransitions: 10 },
       obligations: [],
     };
@@ -995,6 +1009,7 @@ describe('K-3 独立职责', () => {
       schemaVersion: '0.1.0',
       id: 'governance-spec',
       version: '1.0.0',
+      defaultProfileId: 'devclaw-lite',
       activities: [
         { id: 'START', executor: 'deterministic', effectKind: 'pure_computation' },
         // APPROVAL 有 workspace_write 效果 → 不可证明透明
@@ -1108,6 +1123,7 @@ describe('T1–T3 注册可信绑定与 K3-c 独立授权', () => {
       schemaVersion: '0.1.0',
       id: 't-spec',
       version: '1.0.0',
+      defaultProfileId: 'devclaw-lite',
       activities: [
         { id: 'A', executor: 'deterministic', effectKind: 'pure_computation' },
         {
@@ -1440,5 +1456,162 @@ describe('K3-c 多候选边（G2：break 不是短路漏洞）', () => {
 
     // 整体不通过是预期（REVIEW 自身失败）—— G2 证明的是「边获准」，不是「整体通过」。
     assert.equal(result.ok, false);
+  });
+});
+
+
+// ─────────────────────────────────────────────────────────────
+// B-5（task-friday-beta1-contract-shapes §3）：defaultProfileId 入口守卫。
+//
+// 必填后的双重防线：类型层（tsc 拦无该字面的构造）+ 运行层（本守卫拦
+// 无类型调用方与空串）。守卫不改变任何运行态分支逻辑——F1 不消费该字段
+// （Vision 原话：「此举不改变任何运行态分支逻辑，只收紧编译期约束」）。
+// ─────────────────────────────────────────────────────────────
+
+describe('B-5 defaultProfileId 入口守卫', () => {
+  it('缺失/空串/纯空白的 defaultProfileId → KernelError NO_DEFAULT_PROFILE（抛出，非 Violation）', () => {
+    for (const bad of [undefined, '', '   ']) {
+      const spec = { ...baseSpec(false), defaultProfileId: bad } as unknown as WorkflowSpec;
+      assert.throws(
+        () => validateAndCompile({ spec, profile: baseProfile() }),
+        (e: unknown) =>
+          e instanceof KernelError && (e as KernelError).code === 'NO_DEFAULT_PROFILE',
+        `defaultProfileId=${JSON.stringify(bad)} 应抛 KernelError('NO_DEFAULT_PROFILE')`,
+      );
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// E29 图完整性细化（task-friday-e29-p1-p2-20270102）
+//
+// 三谓词（Karen 定义 docs/analysis/e29-invalid-path-illegal-exit-definition-20270102.md，
+// Vision 裁定 Q1/Q2/Q3）：
+//   P-1  死路/无效路径：v ∈ Reach(entry) ∧ v ∉ CoReach(Exit)
+//   P-2a 声明出口却有出边（exit 必须是终端节点/sink）
+//   P-2b 可达 sink 未在 exit 声明（ERROR——exit 必须穷尽）
+//
+// 改动前实证（2027-01-02 探针，输出录于回执 §2）：三个陷阱图
+// checkE1.ok=true 且 validateAndCompile.ok=true —— E1 只查正向
+// （出口从入口可达），反向（节点能否到出口）是真空缺。
+//
+// P-2b ⊂ P-1 的重叠处理 = 选项 (b)：sink 只报 P-2b（更具体、可操作），
+// P-1 跳过 sink——单事实单违规（反双报先例：k3.ts 头注释）。T4 锁定此行为。
+// ─────────────────────────────────────────────────────────────
+
+describe('E29 图完整性（P-1/P-2a/P-2b）', () => {
+  function e29Spec(
+    id: string,
+    ids: string[],
+    edges: Array<[string, string]>,
+    exit: string[],
+  ): WorkflowSpec {
+    return {
+      schemaVersion: '0.1.0',
+      id,
+      version: '1.0.0',
+      defaultProfileId: 'devclaw-lite',
+      activities: ids.map((a) => ({
+        id: a,
+        executor: 'deterministic',
+        effectKind: 'pure_computation',
+      })),
+      transitions: edges.map(([from, to]) => ({ from, to })),
+      entry: ids[0] as string,
+      exit,
+      limits: { maxTransitions: 20 },
+      obligations: [],
+    };
+  }
+
+  function e29Profile(specId: string): WorkflowProfile {
+    return { ...baseProfile(), specRef: { id: specId, version: '1.0.0' }, disposition: [] };
+  }
+
+  function e29Only(result: { violations: Violation[] }): Violation[] {
+    return result.violations.filter((v) => v.rule === 'E29');
+  }
+
+  it('E29/P-1：自环陷阱（可达但到不了出口，且有出边）→ 拒绝', () => {
+    // 改动前实证：此图 checkE1.ok=true 且 validateAndCompile.ok=true（探针，回执 §2）
+    // ——E1 放行它，E29 是补上这个真空缺的规则。
+    const spec = e29Spec('e29-t1', ['S', 'E', 'A'], [['S', 'E'], ['S', 'A'], ['A', 'A']], ['E']);
+    const result = validateAndCompile({ spec, profile: e29Profile('e29-t1') });
+    assert.equal(result.ok, false);
+    const e29 = e29Only(result);
+    assert.equal(e29.length, 1, `应恰报一条，实际：${JSON.stringify(result.violations)}`);
+    assert.equal(e29[0]?.code, 'TRAP_STATE_UNREACHABLE_EXIT');
+    assert.equal(e29[0]?.activityId, 'A');
+  });
+
+  it('E29/P-1：环陷阱（A↔B 到不了出口）→ 拒绝', () => {
+    const spec = e29Spec(
+      'e29-t2',
+      ['S', 'E', 'A', 'B'],
+      [['S', 'E'], ['S', 'A'], ['A', 'B'], ['B', 'A']],
+      ['E'],
+    );
+    const result = validateAndCompile({ spec, profile: e29Profile('e29-t2') });
+    assert.equal(result.ok, false);
+    const e29 = e29Only(result);
+    // A、B 各报一条（两个节点两个事实——不是双报）
+    const traps = e29
+      .filter((v) => v.code === 'TRAP_STATE_UNREACHABLE_EXIT')
+      .map((v) => v.activityId)
+      .sort();
+    assert.deepEqual(traps, ['A', 'B']);
+    assert.equal(e29.length, 2);
+  });
+
+  it('E29/P-2a：声明出口有出边（非 sink）→ 拒绝', () => {
+    // 隔离图：exit=['E','F']——E 有出边 E→F（P-2a 报 E）；F 是声明的 sink
+    // （不触 P-2b）；所有节点都reach E/F（不触 P-1）。恰一条违规。
+    const spec = e29Spec('e29-t3', ['S', 'E', 'F'], [['S', 'E'], ['E', 'F']], ['E', 'F']);
+    const result = validateAndCompile({ spec, profile: e29Profile('e29-t3') });
+    assert.equal(result.ok, false);
+    const e29 = e29Only(result);
+    assert.equal(e29.length, 1, `应恰报一条，实际：${JSON.stringify(result.violations)}`);
+    assert.equal(e29[0]?.code, 'EXIT_NOT_TERMINAL');
+    assert.equal(e29[0]?.activityId, 'E');
+  });
+
+  it('E29/P-2b：可达 sink 未在 exit 声明 → 拒绝（且不与 P-1 双报）', () => {
+    const spec = e29Spec('e29-t4', ['S', 'E', 'T'], [['S', 'E'], ['S', 'T']], ['E']);
+    const result = validateAndCompile({ spec, profile: e29Profile('e29-t4') });
+    assert.equal(result.ok, false);
+    const e29 = e29Only(result);
+    // 选项 (b) 锁定：P-2b ⊂ P-1，sink 只报一条（P-1 跳过 sink）
+    assert.equal(
+      e29.length,
+      1,
+      `sink 应只报 P-2b 一条（不双报），实际：${JSON.stringify(result.violations)}`,
+    );
+    assert.equal(e29[0]?.code, 'UNLISTED_TERMINAL_STATE');
+    assert.equal(e29[0]?.activityId, 'T');
+    // 消息格式按 Vision Q1 裁定原文（code 前缀由 code 字段承载）
+    assert.equal(
+      e29[0]?.message,
+      'T 是一个可达且无出边的节点，但未在 exit 中声明。请将其加入 exit 或确认其为死锁。',
+    );
+  });
+
+  it('E29 反例：合法图（Reach=CoReach）→ 不被拒', () => {
+    // 关键反例：证明谓词不是「万能拒绝」——整条流水线通过
+    const spec = e29Spec('e29-t5', ['S', 'E'], [['S', 'E']], ['E']);
+    const result = validateAndCompile({ spec, profile: e29Profile('e29-t5') });
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+    assert.equal(e29Only(result).length, 0);
+  });
+
+  it('E29 反例：多出口全 sink → 不被拒', () => {
+    const spec = e29Spec(
+      'e29-t6',
+      ['S', 'A', 'B', 'C', 'D'],
+      [['S', 'A'], ['A', 'C'], ['S', 'B'], ['B', 'D']],
+      ['C', 'D'],
+    );
+    const result = validateAndCompile({ spec, profile: e29Profile('e29-t6') });
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+    assert.equal(e29Only(result).length, 0);
   });
 });

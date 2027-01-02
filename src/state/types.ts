@@ -174,13 +174,36 @@ export type ActivityAttemptOutcome =
       uncertaintyRef?: string;
     };
 
+/**
+ * 证据引用（B-6 / Vision Q1 GAP-1 选 A：计划 §3.5 的形状，2027-01-02 补全）。
+ *
+ * ⚠️ 修正一个历史事实（Vision M-1）：此接口**此前从未存在**——两个消费字段
+ * 一直是扁平的 `readonly string[]`，计划 §3.5 的 L-2/L-3 约束只存在于文档层。
+ * 「注释引用了一个不存在的类型」正是声明与实现脱节的形态。现在类型落地。
+ *
+ * 约束（计划 §3.5；运行时/宿主职责，非本类型可强制）：
+ *   - L-1 kernel 不存证据本体，只存引用
+ *   - L-2 `ref` 必须能被宿主解析器解析（不可解析即校验失败）
+ *   - L-3 Shadow 模式使用独立命名空间前缀，不指向权威 Ledger
+ *   - L-4 我们不定义 Ledger 的 API —— 它是宿主的
+ */
+export interface EvidenceRef {
+  kind: 'artifact' | 'trace' | 'approval' | 'metric';
+  /** 可解析的标识；解析器由宿主提供。 */
+  ref: string;
+  /** 引用内容的 sha256。 */
+  hash: string;
+  /** 供 claw-graph 做谱系关联。 */
+  correlationId?: string;
+}
+
 /** 内核视角的一次尝试记录（输入端；输出端类型归 eva，不自造）。 */
 export interface ActivityAttempt {
   attemptId: string;
   activityId: string;
   outcome: ActivityAttemptOutcome;
-  /** 该尝试产生的证据引用（形状见 §3.5 EvidenceRef）。 */
-  evidenceRefs: readonly string[];
+  /** 该尝试产生的证据引用（形状：EvidenceRef，计划 §3.5；B-6 起强类型）。 */
+  evidenceRefs: readonly EvidenceRef[];
 }
 
 /**
@@ -204,8 +227,8 @@ export interface WorkflowEvaluationRequest {
   /** 冻结的有效计划指纹 —— 评估必须对着同一个 plan，不能对着「最新版」。 */
   effectivePlanHash: string;
   activityAttempts: readonly ActivityAttempt[];
-  /** 与 attempt 关联或独立的证据引用（形状见计划 §3.5）。 */
-  evidenceRefs: readonly string[];
+  /** 与 attempt 关联或独立的证据引用（形状：EvidenceRef，计划 §3.5；B-6 起强类型）。 */
+  evidenceRefs: readonly EvidenceRef[];
   /**
    * 尚未确定结果的操作引用（UNKNOWN_OUTCOME 之类）。
    *

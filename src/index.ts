@@ -105,6 +105,13 @@ export type { K3Input } from './validate/k3.ts';
 
 export { checkE1, checkCapabilities, checkSelector } from './validate/rules.ts';
 
+// B-10：规则登记表（唯一事实来源；条数机器复现由 tests/rule-registry.test.ts 锁定）
+export { RULE_TABLE } from './validate/rule-registry.ts';
+export type { RuleEntry, RuleLevel, RuleEnforcementPoint } from './validate/rule-registry.ts';
+
+// B-5：kernel 入口契约错误（区别于校验违规 Violation——那是返回，这是抛出）
+export { KernelError } from './types/errors.ts';
+
 // ── 持久化端口 ───────────────────────────────────────────────
 export { MemoryPersistencePort, recoverPlan } from './state/memory.ts';
 export type { MemoryPortOptions, RecoveryAction } from './state/memory.ts';
@@ -115,6 +122,7 @@ export type {
   CommandStatus,
   CommitResult,
   CommitTransitionInput,
+  EvidenceRef,
   WorkflowCommand,
   WorkflowDomainEvent,
   WorkflowPersistencePort,
@@ -150,6 +158,11 @@ export function describe(): {
       'K-2 fulfillment coverage (path-based)',
       'K-3 safe profile transformation',
       'deterministic content hashing (versioned internal canonicalization)',
+      // TODO(beta.2): 这份清单应从 RULE_TABLE 派生，避免两处独立声明漂移。
+      // 当前硬编码的原因：describe() 是给人读的摘要（含 non-rule 内容），
+      // 与 RULE_TABLE 的机器可读结构不同构。
+      // （code-review C-2，Jarvis 2027-01-02：记债不阻塞——若 RULE_TABLE 变了
+      //  而这里没变，不会有测试红，这是真缺口。）
       'structure rules E1 / E6a / E6c / E21 / E22 / E35',
       'persistence port with CAS and recovery classification (in-memory)',
     ],
