@@ -1,6 +1,6 @@
 {
   "name": "claw-workflow",
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "private": true,
   "description": "Claw Workflow — the shared trusted-workflow kernel for the Claw family. F1: spec/profile compilation, K-1/K-2/K-3 validation, deterministic plan hashing.",
   "type": "module",
